@@ -130,20 +130,34 @@ jobs:
       - name: Prepare Android bindgen libclang and wasm toolchain
         run: |
           set -euo pipefail
+          LLVM_MAJOR=21
           sudo apt-get update
-          sudo apt-get install -y libclang-dev llvm clang lld
-          llvm_config=$(command -v llvm-config || true)
-          if [ -z "$llvm_config" ]; then
-            echo "llvm-config not found after installing llvm" >&2
+          sudo apt-get install -y wget gnupg lsb-release software-properties-common
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          codename=$(lsb_release -cs)
+          echo "deb http://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-${LLVM_MAJOR} main" | sudo tee /etc/apt/sources.list.d/llvm${LLVM_MAJOR}.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y llvm-${LLVM_MAJOR}-dev libclang-${LLVM_MAJOR}-dev clang-${LLVM_MAJOR} lld-${LLVM_MAJOR}
+          echo "/usr/lib/llvm-${LLVM_MAJOR}/bin" >> "$GITHUB_PATH"
+          libclang_dir=/usr/lib/llvm-${LLVM_MAJOR}/lib
+          if ! ls ${libclang_dir}/libclang.so.* >/dev/null 2>&1; then
+            echo "libclang not found in ${libclang_dir}" >&2
             exit 1
           fi
-          for tool in clang wasm-ld; do
+          echo "LIBCLANG_PATH=${libclang_dir}" >> "$GITHUB_ENV"
+          echo "OPERIT_ANDROID_V8_LLVM=/usr/lib/llvm-${LLVM_MAJOR}" >> "$GITHUB_ENV"
+          echo "/usr/lib/llvm-${LLVM_MAJOR}/bin" | sudo tee /etc/profile.d/llvm.sh >/dev/null
+          sudo ln -sf /usr/lib/llvm-${LLVM_MAJOR}/bin/clang /usr/local/bin/clang
+          sudo ln -sf /usr/lib/llvm-${LLVM_MAJOR}/bin/wasm-ld /usr/local/bin/wasm-ld
+          sudo ln -sf /usr/lib/llvm-${LLVM_MAJOR}/bin/ld.lld /usr/local/bin/ld.lld
+          for tool in clang wasm-ld ld.lld; do
             if ! command -v "$tool" >/dev/null 2>&1; then
-              echo "$tool not found after installing llvm/clang/lld" >&2
+              echo "$tool not found after installing LLVM ${LLVM_MAJOR}" >&2
               exit 1
             fi
           done
-          echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
+          clang --version
+          wasm-ld --version
 
       - name: Restore Android signing material
         env:
