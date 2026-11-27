@@ -127,16 +127,22 @@ jobs:
           version: 4.0.10
           actions-cache-folder: emsdk-cache
 
-      - name: Prepare Android bindgen libclang
+      - name: Prepare Android bindgen libclang and wasm toolchain
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y libclang-dev llvm clang
+          sudo apt-get install -y libclang-dev llvm clang lld
           llvm_config=$(command -v llvm-config || true)
           if [ -z "$llvm_config" ]; then
             echo "llvm-config not found after installing llvm" >&2
             exit 1
           fi
+          for tool in clang wasm-ld; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "$tool not found after installing llvm/clang/lld" >&2
+              exit 1
+            fi
+          done
           echo "LIBCLANG_PATH=$(llvm-config --libdir)" >> "$GITHUB_ENV"
 
       - name: Restore Android signing material
