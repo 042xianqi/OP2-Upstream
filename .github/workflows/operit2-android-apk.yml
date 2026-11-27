@@ -140,8 +140,22 @@ jobs:
           sudo apt-get install -y llvm-${LLVM_MAJOR}-dev libclang-${LLVM_MAJOR}-dev clang-${LLVM_MAJOR} lld-${LLVM_MAJOR}
           echo "/usr/lib/llvm-${LLVM_MAJOR}/bin" >> "$GITHUB_PATH"
           libclang_dir=/usr/lib/llvm-${LLVM_MAJOR}/lib
+          # apt.llvm.org ships libclang-21.so.21 (hyphenated). prepare_android_v8.py
+          # matches r"libclang\.so\.(\d+)" so we must expose libclang.so.21 too.
+          real_lib=$(ls ${libclang_dir}/libclang-${LLVM_MAJOR}.so.${LLVM_MAJOR} 2>/dev/null | head -1 || true)
+          if [ -z "$real_lib" ]; then
+            real_lib=$(find /usr/lib -name "libclang-${LLVM_MAJOR}.so.*" -type f 2>/dev/null | head -1 || true)
+          fi
+          if [ -z "$real_lib" ]; then
+            echo "libclang-${LLVM_MAJOR}.so.* not found on the system" >&2
+            exit 1
+          fi
+          echo "real libclang: $real_lib"
+          sudo ln -sf "$real_lib" ${libclang_dir}/libclang.so.${LLVM_MAJOR}
+          sudo ln -sf "$real_lib" /usr/lib/x86_64-linux-gnu/libclang.so.${LLVM_MAJOR}
+          ls -la ${libclang_dir}/libclang.so.${LLVM_MAJOR}
           if ! ls ${libclang_dir}/libclang.so.* >/dev/null 2>&1; then
-            echo "libclang not found in ${libclang_dir}" >&2
+            echo "libclang.so.* still missing in ${libclang_dir}" >&2
             exit 1
           fi
           echo "LIBCLANG_PATH=${libclang_dir}" >> "$GITHUB_ENV"
