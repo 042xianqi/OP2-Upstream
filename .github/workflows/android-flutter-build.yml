@@ -94,6 +94,10 @@ jobs:
         with:
           node-version: 24
 
+      - name: Enable pnpm via corepack
+        shell: pwsh
+        run: corepack enable
+
       - name: Install repository TypeScript compiler
         shell: pwsh
         run: npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
