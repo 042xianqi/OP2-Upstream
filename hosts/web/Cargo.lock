@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "operit-runtime"
-version = "2.0.0-preview.46"
+version = "2.0.0-preview.47"
 dependencies = [
  "aes",
  "async-trait",
@@ -3272,6 +3272,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "libc",
  "pin-project-lite",
  "tokio",
 ]
