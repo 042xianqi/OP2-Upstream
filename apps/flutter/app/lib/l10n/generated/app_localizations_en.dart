@@ -2941,6 +2941,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsRuntimeConnectionDescription =>
       'Connection status for this device and its device space.';
+  @override
+  String get settingsRuntimeSpaceSyncSection => 'Space synchronization';
+  @override
+  String get settingsRuntimeSpaceSyncEnabled => 'Workspace file synchronization';
+  @override
+  String get settingsRuntimeSpaceSyncEnabledDescription =>
+      'Scans the workspace so file edits reach other devices. Off by default; turning it off keeps this device from walking the workspace tree in the background.';
 
   @override
   String get settingsRuntimeCurrentSpace => 'Current device space';

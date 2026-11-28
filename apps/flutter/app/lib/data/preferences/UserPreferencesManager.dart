@@ -81,6 +81,12 @@ class UserPreferencesManager {
   /// Keeps message navigation on the right until the user enables the left side.
   static final ValueNotifier<bool> chatScrollNavigatorOnLeft =
       ValueNotifier<bool>(false);
+  /// Keeps the workspace scanner off until the user opts into space synchronization.
+  ///
+  /// Synchronization drives a full workspace tree walk. On workspaces that hold
+  /// large toolchains that walk dominates idle CPU, so a device-only install
+  /// should not pay for it unless the user asks for cross-device sync.
+  static final ValueNotifier<bool> spaceSyncEnabled = ValueNotifier<bool>(false);
 
   static final ValueNotifier<LongPastedTextInputSettings>
   longPastedTextInputSettings = ValueNotifier<LongPastedTextInputSettings>(
@@ -241,6 +247,7 @@ class UserPreferencesManager {
   static const String _KEY_ENTER_SENDS_MESSAGE = 'enter_sends_message';
   static const String _KEY_CHAT_SCROLL_NAVIGATOR_ON_LEFT =
       'chat_scroll_navigator_on_left';
+  static const String _KEY_SPACE_SYNC_ENABLED = 'space_sync_enabled';
   static const String _KEY_LONG_PASTED_TEXT_INPUT_THRESHOLD =
       'long_pasted_text_input_threshold';
 
@@ -303,6 +310,27 @@ class UserPreferencesManager {
       _KEY_CHAT_SCROLL_NAVIGATOR_ON_LEFT: enabled,
     });
     chatScrollNavigatorOnLeft.value = enabled;
+  }
+  /// Observes the workspace synchronization opt-in from the shared store.
+  Stream<bool> spaceSyncEnabledFlow() => preferencesFlow()
+      .map(
+        (values) => _decodeSpaceSyncEnabled(values[_KEY_SPACE_SYNC_ENABLED]),
+      )
+      .distinct();
+  /// Treats an unset value as off: a device-only install must not start the scanner.
+  bool _decodeSpaceSyncEnabled(Object? value) =>
+      value == null ? false : _decodeBool(value);
+  /// Reads synchronization opt-in before the runtime starts its file scanner.
+  Future<bool> loadSpaceSyncEnabled() async {
+    final values = await _getValues(<String>[_KEY_SPACE_SYNC_ENABLED]);
+    return _decodeSpaceSyncEnabled(values[_KEY_SPACE_SYNC_ENABLED]);
+  }
+  /// Commits synchronization opt-in and refreshes every listening surface.
+  Future<void> saveSpaceSyncEnabled(bool enabled) async {
+    await _setValues(<String, Object?>{
+      _KEY_SPACE_SYNC_ENABLED: enabled,
+    });
+    spaceSyncEnabled.value = enabled;
   }
 
   /// Observes and validates the global long-paste settings from the shared store.

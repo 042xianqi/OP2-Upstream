@@ -17,6 +17,7 @@ import '../proxy/generated/CoreProxyClients.g.dart';
 import '../proxy/generated/CoreProxyModels.g.dart';
 import '../runtime/RuntimeBootstrapManager.dart';
 import '../runtime/RuntimeDeviceInfoProvider.dart';
+import '../../data/preferences/UserPreferencesManager.dart';
 
 class CoreApplicationService with WidgetsBindingObserver {
   CoreApplicationService._();
@@ -312,6 +313,19 @@ class CoreApplicationService with WidgetsBindingObserver {
         await peerService.startListening(transports: transports);
       }
       await spaceStep('Start Space synchronization', () async {
+        // The scanner walks the whole workspace on every pass. Only start it
+        // when the user asked for cross-device synchronization; a device-only
+        // install keeps the tree untouched and idles at zero scan cost.
+        final syncEnabled = await const UserPreferencesManager()
+            .loadSpaceSyncEnabled();
+        UserPreferencesManager.spaceSyncEnabled.value = syncEnabled;
+        if (!syncEnabled) {
+          ClientLogger.i(
+            'Space synchronization disabled by preference; workspace scanner not started',
+            tag: _logTag,
+          );
+          return;
+        }
         await _coreClients.server.runtimeRemoteLinkService.startSpaceSync();
       });
       ClientLogger.i(

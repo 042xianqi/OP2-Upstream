@@ -2988,6 +2988,14 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get settingsRuntimeConnectionDescription =>
       'État de connexion de cet appareil et de son Space d\'appareils.';
+  @override
+  String get settingsRuntimeSpaceSyncSection => 'Synchronisation du Space';
+  @override
+  String get settingsRuntimeSpaceSyncEnabled =>
+      'Synchronisation des fichiers de l\'espace de travail';
+  @override
+  String get settingsRuntimeSpaceSyncEnabledDescription =>
+      'Analyse l\'espace de travail pour propager les modifications de fichiers vers les autres appareils. Désactivée par défaut ; la désactiver évite tout parcours de l\'arborescence en arrière-plan.';
 
   @override
   String get settingsRuntimeCurrentSpace => 'Space d\'appareils actuel';

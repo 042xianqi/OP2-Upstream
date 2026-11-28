@@ -2822,6 +2822,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsRuntimeConnectionDescription => '当前设备及其所在设备空间的连接状态。';
+  @override
+  String get settingsRuntimeSpaceSyncSection => '空间同步';
+  @override
+  String get settingsRuntimeSpaceSyncEnabled => '工作区文件同步';
+  @override
+  String get settingsRuntimeSpaceSyncEnabledDescription =>
+      '扫描工作区，让文件改动同步到其他设备。默认关闭；关闭后本机不会在后台遍历工作区目录。';
 
   @override
   String get settingsRuntimeCurrentSpace => '当前设备空间';
