@@ -116,4 +116,8 @@ opt-level = 2
 [profile.release]
 opt-level = "s"
 lto = "fat"
-codegen-units = 1
+# 1 unit serialises this crate's codegen onto a single thread, and fat LTO then
+# has to wait for it before the link step. The CI runner has 4 cores, so the
+# rest sat idle for roughly the last 20-40 minutes of every build. 16 restores
+# parallelism; fat LTO is kept because it is what shrinks the shipped ELF.
+codegen-units = 16
