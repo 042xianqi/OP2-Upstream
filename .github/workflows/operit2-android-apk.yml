@@ -230,9 +230,60 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-gradle-
+
+      # The Rust bridge is the single largest cost in this job (25-35 min).
+      # Cargo is content-addressed, so a restored target/ directory lets every
+      # unchanged crate be reused instead of recompiled. `restore-keys` is the
+      # important part: any earlier Rust cache is a valid starting point, and
+      # only the crates whose inputs changed get rebuilt.
+      # restore/save are split (same reason as the V8 cache below): a plain
+      # actions/cache step only saves when the whole job succeeds, so a failure
+      # in packaging would throw away the entire Rust compile.
+      - name: Restore Rust bridge target
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apps/flutter/native/operit-flutter-bridge/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('apps/flutter/native/operit-flutter-bridge/Cargo.lock', '**/Cargo.toml', 'core/**/*.rs', 'hosts/**/*.rs', 'apps/flutter/native/operit-flutter-bridge/**/*.rs', 'tools/build_scripts/cargo_build.py') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-rust-
+
+      # Flutter/Dart kernel and AGP intermediates. Without this, `flutter build`
+      # recompiles every Dart file and re-runs AGP tasks that have no other
+      # cache.
+      - name: Restore Flutter build outputs
+        id: flutter-build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            apps/flutter/app/build
+            apps/flutter/app/.dart_tool
+          key: ${{ runner.os }}-${{ runner.arch }}-flutter-build-${{ hashFiles('apps/flutter/app/pubspec.lock', 'apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/lib/**/*.dart', 'apps/flutter/app/assets/**', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-flutter-build-
+
+      # tools/build_scripts/models_dev_bundle.py downloads https://models.dev/
+      # {api,models}.json during every release build (the path is gitignored at
+      # .gitignore:198, so it is never committed). That puts an untrusted network
+      # round trip on the critical path: two sequential requests with a 60 s
+      # timeout each, and any failure aborts the whole job. Seeding the directory
+      # lets prepare_build_catalog skip the refresh when the bundle already
+      # exists, turning a flaky dependency into a cache hit.
+      - name: Restore models.dev catalog snapshot
+        id: models-catalog-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: core/crates/runtime/application/assets/models_dev
+          key: ${{ runner.os }}-models-dev-catalog-${{ hashFiles('tools/build_scripts/models_dev_bundle.py') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-models-dev-catalog-${{ hashFiles('tools/build_scripts/models_dev_bundle.py') }}-
+            ${{ runner.os }}-models-dev-catalog-
       - name: Build and package Android app
         run: |
           set -euo pipefail
@@ -288,7 +339,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      # Saved unconditionally (even on failure) and only when this run actually
+      # populated the cache. A cache saved from a failed run is still valid for
+      # Cargo: fingerprints that did not finish are simply recompiled next time.
+      - name: Save Rust bridge target
+        if: always() && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apps/flutter/native/operit-flutter-bridge/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+
+      - name: Save Flutter build outputs
+        if: always() && steps.flutter-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            apps/flutter/app/build
+            apps/flutter/app/.dart_tool
+          key: ${{ steps.flutter-build-cache.outputs.cache-primary-key }}
+
+      # Keep whatever catalog the build downloaded so the next run does not have
+      # to reach models.dev at all.
+      - name: Save models.dev catalog snapshot
+        if: always() && hashFiles('core/crates/runtime/application/assets/models_dev/catalog.json.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: core/crates/runtime/application/assets/models_dev
+          key: ${{ steps.models-catalog-cache.outputs.cache-primary-key }}
+
       - name: Build and package Android module
+        # Disabled: this target builds a second, separate Rust profile
+        # (operitRuntime=module) purely to ship the "module" zip. The Android APK
+        # does not depend on it, and it costs ~7.5 min on every run.
+        if: false
         run: python3 tools/build_scripts/build_android_module_release.py --enforce-lockfile
 
       - name: Upload Android module artifact
