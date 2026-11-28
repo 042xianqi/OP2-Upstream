@@ -240,7 +240,11 @@ android {
     packaging {
         resources.excludes += "META-INF/versions/**/OSGI-INF/MANIFEST.MF"
         jniLibs {
-            useLegacyPackaging = true
+            // Keep JNI libraries uncompressed and page-aligned inside the APK so
+            // the linker mmaps them in place. Legacy packaging extracts the .so
+            // files onto the compressed F2FS data volume, where dlopen's random
+            // page faults cost seconds on cold start.
+            useLegacyPackaging = false
         }
     }
 
@@ -416,6 +420,7 @@ val syncOperitPlugins = tasks.register<Exec>("syncOperitPlugins") {
         "--source",
         "runtime",
         "--no-hot-reload",
+        "--flutter-assets",
     )
 }
 
@@ -499,6 +504,8 @@ androidComponents {
                 )
                 if (rustProfile == "release") {
                     cargoArguments.add("--release")
+                    // Cargo profiles are workspace-wide; scope symbol stripping to Android tasks.
+                    environment("CARGO_PROFILE_RELEASE_STRIP", "symbols")
                 }
                 if (operitExternalRuntime) {
                     cargoArguments.addAll(listOf("--features", "android-module-app"))

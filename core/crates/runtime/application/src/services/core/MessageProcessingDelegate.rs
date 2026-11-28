@@ -20,7 +20,9 @@ use crate::services::core::MessageCoordinationDelegate::{MessageCoordinationDele
 use crate::services::RuntimeHostInteractionService::{
     publishOwnerAppNotification, RuntimeHostInteractionAppNotificationPayload,
 };
-use crate::ui::features::chat::webview::workspace::WorkspaceBackupManager::WorkspaceBackupManager;
+use crate::ui::features::chat::webview::workspace::WorkspaceBackupManager::{
+    WorkspaceBackupManager, WorkspaceToolHookDropGuard, WorkspaceToolHookRegistration,
+};
 use operit_vfs::VisualFileSystem::VisualFileSystem;
 use operit_host_api::HostManager::defaultHostRuntimeTaskSchedulerHost;
 use operit_host_api::HostRuntimeTaskSchedulerHost;
@@ -46,6 +48,7 @@ use operit_providers::chat::EnhancedAIService::{
 };
 use operit_providers::chat::TurnTokenUsage::{TurnTokenSnapshot, TurnTokenUsage};
 use operit_providers::runtime_support::ChatConfigurationResult;
+use operit_tools::tools::AIToolHandler::AIToolHandler;
 use operit_plugin_sdk::js_sdk::results::{ChatCommittedMessage, JsOptional, MessageSendOutcome, MessageSendResultData, MessageSendStatus};
 use tokio::sync::oneshot;
 use operit_store::PreferencesDataStore::{mutableStateFlow, MutableStateFlow, StateFlow};
@@ -343,6 +346,7 @@ pub struct ChatRuntime {
     pub responseStream: Option<SharedAiResponseStream>,
     pub enhancedAiService: Option<EnhancedAIService>,
     pub cancellationToken: MessageCancellationToken,
+    workspaceToolHook: Option<Arc<WorkspaceToolHookRegistration<AIToolHandler>>>,
     pub guidanceInbox: Option<ChatGuidanceInbox>,
     pub streamCollectionJob: Option<String>,
     pub stateCollectionJob: Option<String>,
@@ -367,6 +371,7 @@ impl ChatRuntime {
             responseStream: None,
             enhancedAiService: None,
             cancellationToken: MessageCancellationToken::default(),
+            workspaceToolHook: None,
             guidanceInbox: None,
             streamCollectionJob: None,
             stateCollectionJob: None,
@@ -1070,14 +1075,15 @@ impl MessageProcessingDelegate {
     /// Clears one turn's runtime state without touching a newer turn for the chat.
     #[allow(non_snake_case)]
     fn cleanupRuntimeAfterTurn(&mut self, chatId: String, turnId: u64) -> bool {
-        let cleaned = self
-            .withExistingRuntime(Some(chatId.clone()), |runtime| {
+        self
+            .withExistingRuntime(Some(chatId), |runtime| {
                 if runtime.activeTurnId != turnId || runtime.isCancelling {
                     return false;
                 }
                 if let Some(inbox) = &runtime.guidanceInbox {
                     inbox.closeAndClear();
                 }
+                if let Some(registration) = runtime.workspaceToolHook.take() { registration.close(); }
                 if let Some(lease) = runtime.executionLease.take() {
                     if !runtime.currentTurnOptions.deferSequenceCompletion {
                         lease.release().expect("Execution lease release must succeed");
@@ -1089,11 +1095,7 @@ impl MessageProcessingDelegate {
                 runtime.activeStreamingAiMessage = None;
                 true
             })
-            .unwrap_or(false);
-        if cleaned {
-            self.clearCurrentTurnToolInvocationCount(chatId);
-        }
-        cleaned
+            .unwrap_or(false)
     }
 
     /// Publishes terminal state only while the originating turn remains current.
@@ -1148,7 +1150,7 @@ impl MessageProcessingDelegate {
             .flatten()
     }
 
-    /// Initializes tool invocation accounting for a chat state that is about to be published.
+    /// Initializes accounting before publishing chat state; entries live as long as that state.
     #[allow(non_snake_case)]
     fn initializeCurrentTurnToolInvocationCount(&mut self, chatId: &str) {
         self.currentTurnToolInvocationCountByChatIdFlow
@@ -1421,6 +1423,7 @@ impl MessageProcessingDelegate {
             if let Some(inbox) = &runtime.guidanceInbox {
                 inbox.closeAndClear();
             }
+            if let Some(registration) = runtime.workspaceToolHook.take() { registration.close(); }
             if let Some(lease) = runtime.executionLease.take() {
                 if !runtime.currentTurnOptions.deferSequenceCompletion {
                     lease.release().expect("Terminal execution lease release must succeed");
@@ -1659,7 +1662,7 @@ impl MessageProcessingDelegate {
         let cancellation = self.withExistingRuntime(Some(chatId.clone()), |runtime| {
             runtime.reserveCancellation(expectedTurnId, self.isChatProcessing(&chatId)).map(|reservation|
                 reservation.map(|(cancelled, cancelling)| (cancelled, cancelling,
-                    runtime.responseStream.clone(), runtime.enhancedAiService.take())))
+                    runtime.responseStream.clone(), runtime.enhancedAiService.take(), runtime.workspaceToolHook.take())))
         });
         let mut delegate = self.clone_for_core();
         async move {
@@ -1667,14 +1670,14 @@ impl MessageProcessingDelegate {
                 if expectedTurnId.is_some() { return Err("Work runtime no longer exists".to_string()); }
                 return Ok(None);
             };
-            let Some((cancelledTurnId, cancellationTurnId, responseStream, service)) = reservation? else { return Ok(None); };
+            let Some((cancelledTurnId, cancellationTurnId, responseStream, service, workspaceToolHook)) = reservation? else { return Ok(None); };
             if expectedTurnId.is_some() { delegate.cancelSummaryTasks(Some(&chatId)); }
-            delegate.clearCurrentTurnToolInvocationCount(chatId.clone());
             // The turn owns cancellation even before a send registers or after its stream closes.
             let usageResult = match service {
                 Some(mut service) => service.cancelConversation().await,
                 None => Ok(()),
             };
+            if let Some(registration) = workspaceToolHook { registration.close(); }
             let ownsCancellation = delegate.withExistingRuntime(Some(chatId.clone()), |runtime| {
                 runtime.activeTurnId == cancellationTurnId && runtime.isCancelling
             }).unwrap_or(false);
@@ -1841,39 +1844,23 @@ impl MessageProcessingDelegate {
         self.speakMessageHandler = Some(handler);
     }
 
-    /// Resets current-turn tool invocation count for one chat.
+    /// Starts a fresh turn's accounting without removing another chat's retained count.
     #[allow(non_snake_case)]
     pub fn resetCurrentTurnToolInvocationCount(&mut self, chatId: String) {
-        let mut counts = self.currentTurnToolInvocationCountByChatIdFlow.value();
-        counts.insert(chatId, 0);
-        self.currentTurnToolInvocationCountByChatId = counts.clone();
         self.currentTurnToolInvocationCountByChatIdFlow
-            .set_value(counts);
+            .update(|counts| { counts.insert(chatId.clone(), 0); });
+        self.currentTurnToolInvocationCountByChatId = self.currentTurnToolInvocationCountByChatIdFlow.value();
     }
 
     /// Increments current-turn tool invocation count for one chat.
     #[allow(non_snake_case)]
     pub fn incrementCurrentTurnToolInvocationCount(&mut self, chatId: String) {
-        let mut counts = self.currentTurnToolInvocationCountByChatIdFlow.value();
-        let value = counts
-            .get(&chatId)
-            .copied()
-            .expect("tool invocation count must be initialized before incrementing")
-            + 1;
-        counts.insert(chatId, value);
-        self.currentTurnToolInvocationCountByChatId = counts.clone();
         self.currentTurnToolInvocationCountByChatIdFlow
-            .set_value(counts);
-    }
-
-    /// Clears current-turn tool invocation count for one chat.
-    #[allow(non_snake_case)]
-    pub fn clearCurrentTurnToolInvocationCount(&mut self, chatId: String) {
-        let mut counts = self.currentTurnToolInvocationCountByChatIdFlow.value();
-        counts.remove(&chatId);
-        self.currentTurnToolInvocationCountByChatId = counts.clone();
-        self.currentTurnToolInvocationCountByChatIdFlow
-            .set_value(counts);
+            .update(|counts| {
+                *counts.get_mut(&chatId)
+                    .expect("tool invocation count must be initialized before incrementing") += 1;
+            });
+        self.currentTurnToolInvocationCountByChatId = self.currentTurnToolInvocationCountByChatIdFlow.value();
     }
 
     /// Sends a user message, streams the AI response, persists history, and updates UI state.
@@ -2034,9 +2021,8 @@ impl MessageProcessingDelegate {
         ).await.map_err(operit_providers::chat::llmprovider::AIService::AiServiceError::RequestFailed)?;
         finalMessageContent = userMessage.displayText();
         }
-        let mut workspaceToolHookSession = None;
         let mut workspaceToolHookHandler = request.enhancedAiService.tool_handler.clone();
-        if let Some(workspacePath) = request
+        let workspaceToolHookSession = if let Some(workspacePath) = request
             .workspacePath
             .clone()
             .filter(|path| !path.trim().is_empty())
@@ -2049,7 +2035,20 @@ impl MessageProcessingDelegate {
                         Some(chatId.clone()),
                     );
             workspaceToolHookHandler.addToolHook(session.clone());
-            workspaceToolHookSession = Some(session);
+            Some(session)
+        } else {
+            None
+        };
+        let workspaceToolHookCleanupGuard = WorkspaceToolHookDropGuard::new(
+            workspaceToolHookSession, workspaceToolHookHandler,
+        );
+        let registered = self.withExistingRuntime(Some(chatId.clone()), |runtime| {
+            if runtime.activeTurnId != turnId || runtime.isCancelling { return false; }
+            runtime.workspaceToolHook = Some(workspaceToolHookCleanupGuard.registration.clone());
+            true
+        }).unwrap_or(false);
+        if !registered {
+            return Err(operit_providers::chat::llmprovider::AIService::AiServiceError::RequestCancelled);
         }
         if shouldAddUserMessageToChat {
             ChainLogger::verbose(
@@ -2182,10 +2181,6 @@ impl MessageProcessingDelegate {
                     "receive.stream.create.error",
                     &[("chatId", chatId.clone()), ("error", error.to_string())],
                 );
-                if let Some(session) = workspaceToolHookSession.as_ref() {
-                    workspaceToolHookHandler.removeToolHook(session.hookId());
-                    session.close();
-                }
                 if self.cleanupRuntimeAfterTurn(chatId.clone(), turnId) {
                     self.finishChatExecutionForTurn(
                         chatId.clone(),
@@ -2310,8 +2305,6 @@ impl MessageProcessingDelegate {
             .withRuntime(Some(chatId.clone()), |runtime| {
                 (runtime.requestSentAt, runtime.requestStartElapsed)
             });
-        let workerWorkspaceToolHookSession = Arc::new(Mutex::new(workspaceToolHookSession.clone()));
-        let workerWorkspaceToolHookHandler = Arc::new(Mutex::new(workspaceToolHookHandler.clone()));
         if userMessageAdded {
             userMessage.sentAt = workerRequestSentAt;
             request
@@ -2346,8 +2339,6 @@ impl MessageProcessingDelegate {
         let completionRevisionTracker = workerRevisionTracker.clone();
         let completionPartStream = workerPartStream.clone();
         let completionMessageProcessingDelegate = workerMessageProcessingDelegate.clone();
-        let completionWorkspaceToolHookSession = workerWorkspaceToolHookSession.clone();
-        let completionWorkspaceToolHookHandler = workerWorkspaceToolHookHandler.clone();
         let completionFirstResponseElapsed = workerFirstResponseElapsed.clone();
         let completionResponseStream = workerResponseStream.clone();
         let persistChatId = completionChatId.clone();
@@ -2394,6 +2385,7 @@ impl MessageProcessingDelegate {
                 "message-response-collection",
                 Box::new(move || {
                     Box::pin(async move {
+                        let workspaceToolHookCleanupGuard = workspaceToolHookCleanupGuard;
                         responseItems
                             .collect_ordered(&mut move |item| {
                                 let chunk = match item {
@@ -2470,17 +2462,7 @@ impl MessageProcessingDelegate {
                                 persistStreamingSnapshot(&snapshot);
                             })
                             .await;
-                        let workspaceToolHookSession = completionWorkspaceToolHookSession
-                            .lock()
-                            .expect("workspace tool hook session mutex poisoned")
-                            .take();
-                        if let Some(session) = workspaceToolHookSession.as_ref() {
-                            completionWorkspaceToolHookHandler
-                                .lock()
-                                .expect("workspace tool hook handler mutex poisoned")
-                                .removeToolHook(session.hookId());
-                            session.close();
-                        }
+                        workspaceToolHookCleanupGuard.registration.close();
                         if !completionMessageProcessingDelegate
                             .lock()
                             .expect("worker message processing delegate mutex poisoned")

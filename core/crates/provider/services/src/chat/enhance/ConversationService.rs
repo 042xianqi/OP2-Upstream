@@ -10,19 +10,25 @@ use crate::chat::enhance::ConversationContext::ConversationContext;
 use crate::chat::hooks::SummaryHookRegistry::{SummaryHookContext, SummaryHookRegistry};
 use crate::chat::llmprovider::ThinkingDialect::RequestThinking;
 use crate::chat::llmprovider::AIService::{
-    collect_response_text, AiServiceError, SendMessageRequest, TokenCounts,
+    collect_response_text_observed, AiServiceError, SendMessageRequest, TokenCounts,
 };
 use crate::runtime_support::ProviderRuntimeContext;
+use operit_host_api::TimeUtils::currentTimeMillis;
 use operit_model::FunctionType::FunctionType;
 use operit_model::ModelParameter::ModelParameter;
 use operit_model::PromptTurn::{PromptTurn, PromptTurnKind};
-use operit_store::repository::UsageStatisticsStore::{UsageRequestSource, UsageStatisticsStore};
+use operit_model::ProviderQuota::{
+    calculate_model_cost, pricing_currency_code, UsageRequestStatus,
+};
+use operit_store::repository::UsageStatisticsStore::{
+    UsageRequestCapture, UsageRequestSource, UsageStatisticsStore,
+};
 use operit_util::ChatMarkupRegex::{attr_value, ChatMarkupRegex};
 use operit_vfs::VfsPath;
 use operit_tools::ToolExecutionManager::ToolExecutionManager;
 use crate::chat::llmprovider::MediaLinkParser::unescape_xml_attribute;
 
-const APPLY_FILE_TOOL_NAME: &str = "apply_file";
+const FILE_MUTATION_TOOL_NAMES: &[&str] = &["apply_file", "write_file", "edit_file", "create_file"];
 pub type SummaryProgressCallback = Arc<dyn Fn(&'static str) + Send + Sync>;
 
 /// Identifies the automatic threshold check that requested compaction.
@@ -548,7 +554,9 @@ impl ConversationService {
             .summary_prompt
             .expect("SummaryHookContext.summary_prompt must be present after before_send_to_model");
         if let Some(callback) = &progress { callback("summary_preparing"); }
-        let summaryStream = {
+        let startedAtMs = currentTimeMillis();
+        let mut firstOutputAtMs = None::<i64>;
+        let mut summaryStream = {
             let mut service = summaryService.lock().await;
             service.reset_token_counts();
             service
@@ -565,18 +573,28 @@ impl ConversationService {
                 })
                 .await?
         };
-        let content = collect_response_text(summaryStream).await?;
+        let content = collect_response_text_observed(summaryStream, || {
+            if firstOutputAtMs.is_none() {
+                firstOutputAtMs = Some(currentTimeMillis());
+            }
+        })
+        .await?;
+        let completedAtMs = currentTimeMillis();
         if !ToolExecutionManager::extractToolInvocations(&content).is_empty() {
             return Err(AiServiceError::RequestFailed("Conversation summary attempted to call a tool".into()));
         }
         let mut summaryContent = ChatMarkupRegex::remove_meta_tags(&removeThinkingContent(content.trim()));
-        let usage = {
+        let (usage, cacheWriteTokens, reasoningTokens) = {
             let service = summaryService.lock().await;
-            TokenCounts {
-                input: service.input_token_count(),
-                cached_input: service.cached_input_token_count(),
-                output: service.output_token_count(),
-            }
+            (
+                TokenCounts {
+                    input: service.input_token_count(),
+                    cached_input: service.cached_input_token_count(),
+                    output: service.output_token_count(),
+                },
+                service.cache_write_input_token_count(),
+                service.reasoning_token_count(),
+            )
         };
         operit_util::AppLogger::AppLogger::i("ConversationService", &format!(
             "chat.summary.usage providerModel={} sameConversationModel={} inputTokens={} cachedInputTokens={} outputTokens={}",
@@ -626,16 +644,41 @@ impl ConversationService {
                 usage.cached_input,
             )
             .map_err(AiServiceError::RequestFailed)?;
+        let (estimatedCost, currency) = match summaryConfig.pricing.as_ref() {
+            Some(pricing) => (
+                calculate_model_cost(pricing, usage.input, usage.cached_input,
+                    cacheWriteTokens, usage.output),
+                pricing_currency_code(&pricing.currency).to_string(),
+            ),
+            None => (0.0, String::new()),
+        };
         UsageStatisticsStore::new()
-            .recordProviderModelRequest(
+            .recordProviderModelRequestDetailed(UsageRequestCapture {
                 providerModel,
-                FunctionType::SUMMARY,
-                UsageRequestSource::SUMMARY_GENERATION,
-                None,
-                usage.input,
-                usage.output,
-                usage.cached_input,
-            )
+                functionType: FunctionType::SUMMARY,
+                source: UsageRequestSource::SUMMARY_GENERATION,
+                chatId: None,
+                inputTokens: usage.input,
+                outputTokens: usage.output,
+                cachedInputTokens: usage.cached_input,
+                cacheWriteTokens,
+                reasoningTokens,
+                waitDurationMs: firstOutputAtMs
+                    .map(|first| (first - startedAtMs).max(0))
+                    .unwrap_or_else(|| (completedAtMs - startedAtMs).max(0)),
+                outputDurationMs: firstOutputAtMs
+                    .map(|first| (completedAtMs - first).max(0))
+                    .unwrap_or(0),
+                totalDurationMs: (completedAtMs - startedAtMs).max(0),
+                status: UsageRequestStatus::COMPLETED,
+                originNodeId: String::new(),
+                providerId: summaryConfig.providerId,
+                keyId: String::new(),
+                keyFingerprint: operit_model::ProviderQuota::mask_api_key_fingerprint(&summaryConfig.apiKey),
+                estimatedCost,
+                currency,
+                stream: true,
+            })
             .map_err(AiServiceError::RequestFailed)?;
         Ok((summaryContent, usage))
     }
@@ -664,6 +707,8 @@ impl ConversationService {
                 ),
             ),
         ];
+        let titleConfig = multi_service_manager
+            .getModelConfigForFunction(FunctionType::TITLE_GENERATION)?;
         let model_parameters =
             multi_service_manager.getModelParametersForFunction(FunctionType::TITLE_GENERATION)?;
         let title_service =
@@ -672,7 +717,9 @@ impl ConversationService {
             let service = title_service.lock().await;
             service.provider_model()
         };
-        let title_stream = {
+        let startedAtMs = currentTimeMillis();
+        let mut firstOutputAtMs = None::<i64>;
+        let mut title_stream = {
             let mut service = title_service.lock().await;
             service
                 .send_message(SendMessageRequest {
@@ -688,13 +735,21 @@ impl ConversationService {
                 })
                 .await?
         };
-        let title_content = collect_response_text(title_stream).await?;
+        let title_content = collect_response_text_observed(title_stream, || {
+            if firstOutputAtMs.is_none() {
+                firstOutputAtMs = Some(currentTimeMillis());
+            }
+        })
+        .await?;
+        let completedAtMs = currentTimeMillis();
         let title = sanitizeConversationTitle(&removeThinkingContent(&title_content));
-        let (input_tokens, cached_input_tokens, output_tokens) = {
+        let (input_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, output_tokens) = {
             let service = title_service.lock().await;
             (
                 service.input_token_count(),
                 service.cached_input_token_count(),
+                service.cache_write_input_token_count(),
+                service.reasoning_token_count(),
                 service.output_token_count(),
             )
         };
@@ -707,16 +762,44 @@ impl ConversationService {
                 cached_input_tokens,
             )
             .map_err(AiServiceError::RequestFailed)?;
+        let totalDurationMs = (completedAtMs - startedAtMs).max(0);
+        let waitDurationMs = firstOutputAtMs
+            .map(|first| (first - startedAtMs).max(0))
+            .unwrap_or(totalDurationMs);
+        let outputDurationMs = firstOutputAtMs
+            .map(|first| (completedAtMs - first).max(0))
+            .unwrap_or(0);
+        let (estimatedCost, currency) = match titleConfig.pricing.as_ref() {
+            Some(pricing) => (
+                calculate_model_cost(pricing, input_tokens, cached_input_tokens,
+                    cache_write_tokens, output_tokens),
+                pricing_currency_code(&pricing.currency).to_string(),
+            ),
+            None => (0.0, String::new()),
+        };
         UsageStatisticsStore::new()
-            .recordProviderModelRequest(
-                provider_model,
-                FunctionType::TITLE_GENERATION,
-                UsageRequestSource::TITLE_GENERATION,
-                None,
-                input_tokens,
-                output_tokens,
-                cached_input_tokens,
-            )
+            .recordProviderModelRequestDetailed(UsageRequestCapture {
+                providerModel: provider_model,
+                functionType: FunctionType::TITLE_GENERATION,
+                source: UsageRequestSource::TITLE_GENERATION,
+                chatId: None,
+                inputTokens: input_tokens,
+                outputTokens: output_tokens,
+                cachedInputTokens: cached_input_tokens,
+                cacheWriteTokens: cache_write_tokens,
+                reasoningTokens: reasoning_tokens,
+                waitDurationMs,
+                outputDurationMs,
+                totalDurationMs,
+                status: UsageRequestStatus::COMPLETED,
+                originNodeId: String::new(),
+                providerId: titleConfig.providerId,
+                keyId: String::new(),
+                keyFingerprint: operit_model::ProviderQuota::mask_api_key_fingerprint(&titleConfig.apiKey),
+                estimatedCost,
+                currency,
+                stream: false,
+            })
             .map_err(AiServiceError::RequestFailed)?;
         Ok(title)
     }
@@ -745,6 +828,7 @@ impl ConversationService {
         build_media_intent_prompt("video", video_path, user_intent)
     }
 
+    /// Selects persisted model projections and imports legacy file-mutation summaries.
     fn normalize_tool_result_markup_for_model(&self, content: &str) -> String {
         let blocks = ChatMarkupRegex::tool_result_blocks(content);
         if blocks.is_empty() {
@@ -755,14 +839,20 @@ impl ConversationService {
         let mut cursor = 0usize;
         for block in blocks {
             normalized.push_str(&content[cursor..block.start]);
+            if attr_value(&block.raw, "model_content").is_some() {
+                let parts = operit_model::MessagePartCodec::MessagePartCodec::parseAssistantMarkupForImport(&block.raw);
+                normalized.push_str(&operit_model::MessagePartCodec::MessagePartCodec::assistantMarkup(&parts));
+                cursor = block.end;
+                continue;
+            }
             let tool_name = attr_value(&block.raw, "name").unwrap_or_default();
-            if !tool_name.eq_ignore_ascii_case(APPLY_FILE_TOOL_NAME) {
+            if !FILE_MUTATION_TOOL_NAMES.iter().any(|name| tool_name.eq_ignore_ascii_case(name)) {
                 normalized.push_str(&block.raw);
                 cursor = block.end;
                 continue;
             }
 
-            let Some(request_content) = self.extract_apply_file_request_content(&block.body) else {
+            let Some(request_content) = self.extract_file_mutation_request_content(&block.body) else {
                 normalized.push_str(&block.raw);
                 cursor = block.end;
                 continue;
@@ -782,7 +872,8 @@ impl ConversationService {
         normalized
     }
 
-    fn extract_apply_file_request_content(&self, tool_result_body: &str) -> Option<String> {
+    /// Reads the explicit request summary from historical file-mutation display markup.
+    fn extract_file_mutation_request_content(&self, tool_result_body: &str) -> Option<String> {
         let content_body = extract_xml_tag_body_case_insensitive(tool_result_body, "content")
             .unwrap_or(tool_result_body);
         let file_request_content_regex = Regex::new(
@@ -1040,6 +1131,45 @@ fn build_media_intent_prompt(media_type: &str, path: &str, user_intent: Option<&
 mod summary_tests {
     use super::*;
     use crate::chat::hooks::SummaryHookRegistry::{applySummaryHookMutation, SummaryHookMutation};
+
+    /// Projects both historical mutation markup and persisted explicit model content on replay.
+    #[test]
+    fn file_mutation_history_preserves_reasoning_and_ordinary_reads() {
+        use crate::chat::llmprovider::ProviderMediaTestSupport::test_runtime_context;
+        use operit_tools::ConversationMarkupManager::{ConversationMarkupManager, ToolResult};
+        use operit_plugin_sdk::js_sdk::results::{FileApplyResultData, FileOperationData, ToolResultData};
+        let service = ConversationService::new(test_runtime_context());
+        let data = FileApplyResultData {
+            operation: FileOperationData {
+                operation: "write".into(), path: "/a".into(), successful: true,
+                details: "Updated /a".into(),
+            },
+            diffContent: Some("+private_source".into()), aiDiffInstructions: String::new(),
+        };
+        for name in FILE_MUTATION_TOOL_NAMES {
+            let historical = format!("<tool_result name=\"{name}\" status=\"success\"><content>{}</content></tool_result>", data.toString());
+            let projected = service.normalize_tool_result_markup_for_model(&historical);
+            assert!(projected.contains("Changes: +1 -0 lines"));
+            assert!(!projected.contains("private_source"));
+        }
+        let result = ToolResult {
+            toolName: "custom:edit".into(), success: true, error: None,
+            result: ToolResultData::FileApplyResultData(data.clone()),
+        };
+        let display = ConversationMarkupManager::formatToolResultForDisplay(&result, None);
+        let read = format!("<tool_result name=\"read_file\" status=\"success\"><content>{}</content></tool_result>", data.toString());
+        let reasoning = "<think>retained reasoning</think>";
+        let turns = vec![
+            PromptTurn::new(PromptTurnKind::ASSISTANT, format!("{reasoning}{display}{read}")),
+            PromptTurn::new(PromptTurnKind::USER, display.clone()),
+        ];
+        let projected = service.normalize_conversation_history_for_model(&turns);
+        assert!(projected[0].content.starts_with(reasoning));
+        assert!(projected[0].content.ends_with(&read));
+        assert_eq!(projected[0].content.matches("private_source").count(), 1);
+        assert_eq!(projected[1].content, display);
+        assert_eq!(service.normalize_conversation_history_for_model(&projected)[0].content, projected[0].content);
+    }
 
     /// Keeps both trigger names and the derived ratio stable across plugin metadata edits.
     #[test]
