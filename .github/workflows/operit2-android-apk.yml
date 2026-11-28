@@ -2,6 +2,12 @@ name: Operit2 Android APK (Linux runner)
 
 on:
   workflow_dispatch:
+    inputs:
+      applicationId:
+        description: "Android applicationId override. Set app.operit.yang to install next to the stock app."
+        required: false
+        default: "app.operit"
+        type: string
 
 permissions:
   contents: read
@@ -248,7 +254,11 @@ jobs:
             echo "apps/flutter/app/pubspec.yaml must contain exactly one release version line" >&2
             exit 1
           fi
-          python3 tools/build_scripts/build_flutter_android.py --build-name "$build_name" --build-number "$build_number" --enforce-lockfile
+          python3 tools/build_scripts/build_flutter_android.py \
+            --build-name "$build_name" \
+            --build-number "$build_number" \
+            --application-id "${{ inputs.applicationId || 'app.operit' }}" \
+            --enforce-lockfile
       # actions/cache saves only when the job succeeds, so a failure after the V8
       # source build (Java version, Gradle, packaging) discarded roughly two
       # hours of work and forced the next run to redo it. The directory

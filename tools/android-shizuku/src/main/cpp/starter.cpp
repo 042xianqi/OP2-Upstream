@@ -1,4 +1,5 @@
 #include <android/log.h>
+#include <ctype.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -71,7 +72,15 @@ static void enter_shell() {
 int main(int argc, char **argv) {
     if (argc != 3) return 64;
     const char *apk = argv[1], *manager = argv[2];
-    if (strcmp(manager, "app.operit") && strcmp(manager, "app.operit.module")) return 64;
+    // Accept any applicationId derived from the Operit prefix so that rebuilds
+    // under a different package (e.g. -PoperitApplicationId=app.operit.yang)
+    // keep working. The value is still constrained: it must start with
+    // "app.operit" and use only identifier characters, which prevents the lock
+    // path below from being steered by an arbitrary caller-supplied string.
+    if (strncmp(manager, "app.operit", 10) != 0) return 64;
+    for (const char *c = manager; *c; ++c) {
+        if (!isalnum((unsigned char) *c) && *c != '.' && *c != '_') return 64;
+    }
     enter_shell();
     signal(SIGHUP, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);

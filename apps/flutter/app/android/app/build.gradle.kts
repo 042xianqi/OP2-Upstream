@@ -143,6 +143,12 @@ val selectedOperitRustTargets = selectedOperitRustTargets(operitRustTargets)
 val operitRuntime = providers.gradleProperty("operitRuntime").getOrElse("app")
 require(operitRuntime in setOf("app", "module")) { "Unsupported operitRuntime=$operitRuntime" }
 val operitExternalRuntime = operitRuntime == "module"
+// Base applicationId. Override with -PoperitApplicationId=... to produce a
+// build that installs alongside the default one (different package -> no
+// signature conflict and no shared data). Namespace and Java class names are
+// deliberately left untouched: they define the smali/Binder contract, not the
+// install identity.
+val operitApplicationId = providers.gradleProperty("operitApplicationId").getOrElse("app.operit")
 val operitModuleAndroid = layout.projectDirectory.dir("../../../../android-module/android")
 
 android {
@@ -173,12 +179,25 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (operitExternalRuntime) "app.operit.module" else "app.operit"
+        val resolvedApplicationId = if (operitExternalRuntime) "$operitApplicationId.module" else operitApplicationId
+        applicationId = resolvedApplicationId
         manifestPlaceholders["operitAppLabel"] = if (operitExternalRuntime) "Operit2 (Module)" else "Operit2"
         manifestPlaceholders["operitShortcuts"] = if (operitExternalRuntime) "@xml/module_shortcuts" else "@xml/shortcuts"
         buildConfigField("boolean", "OPERIT_EXTERNAL_RUNTIME", operitExternalRuntime.toString())
         buildConfigField("int", "OPERIT_ACCESSIBILITY_VERSION_CODE", accessibilityProviderVersion.getProperty("versionCode"))
         manifestPlaceholders["operitAppCoreEnabled"] = (!operitExternalRuntime).toString()
+        // res/xml/shortcuts.xml cannot use ${applicationId} (placeholders are only
+        // expanded in the manifest), so the rescue shortcut target is injected as
+        // a string resource.
+        resValue("string", "operit_shortcut_target_package", resolvedApplicationId)
+        // The accessibility companion is an independently installed APK that
+        // shares this build's keystore, so its permission name follows the same
+        // prefix. Both the manifest permission reference and the bind target
+        // must resolve to the companion that this build actually ships.
+        val resolvedAccessibilityApplicationId = "$operitApplicationId.accessibility"
+        manifestPlaceholders["operitAccessibilityApplicationId"] = resolvedAccessibilityApplicationId
+        buildConfigField("String", "OPERIT_ACCESSIBILITY_APPLICATION_ID", "\"$resolvedAccessibilityApplicationId\"")
+        buildConfigField("String", "OPERIT_ACCESSIBILITY_SERVICE_CLASS", "\"$resolvedAccessibilityApplicationId.UiAutomationBinderService\"")
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
