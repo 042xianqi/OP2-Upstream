@@ -18,7 +18,7 @@ use operit_store::PreferencesDataStore::StateFlow;
 use crate::SpaceSyncProgress::{SpaceSyncProgress, SyncProgressTracker};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::CoreNodeRouter::{CoreNodeLocalRuntime, CoreNodeRouter};
@@ -1419,8 +1419,9 @@ impl SpacePersistenceSyncService {
                         // instead of back-to-back passes.
                         let elapsedMs = currentTimeMillis() - syncStartedAt;
                         if elapsedMs < MIN_RESCHEDULE_GAP_MS {
+                            let remainingMs = (MIN_RESCHEDULE_GAP_MS - elapsedMs).max(0) as u64;
                             let _ = defaultHostRuntimeTaskSchedulerHost()
-                                .waitForHostRuntimeDelay(MIN_RESCHEDULE_GAP_MS - elapsedMs)
+                                .waitForHostRuntimeDelay(remainingMs)
                                 .await;
                             if !service.state.active.load(Ordering::Acquire) {
                                 return;
