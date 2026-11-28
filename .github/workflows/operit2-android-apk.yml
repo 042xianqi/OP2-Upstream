@@ -44,12 +44,58 @@ jobs:
             unzip \
             xz-utils
 
+      - name: Restore Android runtime source downloads
+        id: runtime-sources-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            tools/android-runtime/downloads
+            tools/android-runtime/sources
+          key: ${{ runner.os }}-android-runtime-sources-${{ hashFiles('tools/android-runtime/fetch_sources.ps1') }}
+          restore-keys: |
+            ${{ runner.os }}-android-runtime-sources-
+
       - name: Fetch Android runtime sources
+        # Every run re-downloads four tarballs from busybox.net, samba.org,
+        # ftp.gnu.org and github.com with no retry, and a single connection
+        # timeout aborts the whole workflow (run 46144009785 failed exactly
+        # this way on busybox-1.38.0). The archives are version-pinned and the
+        # script verifies their SHA-256, so caching them is safe: a corrupted
+        # entry fails the hash check instead of silently poisoning the build.
         shell: pwsh
         run: pwsh -NoProfile -File tools/android-runtime/fetch_sources.ps1
 
+      - name: Save Android runtime source downloads
+        if: always() && steps.runtime-sources-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            tools/android-runtime/downloads
+            tools/android-runtime/sources
+          key: ${{ steps.runtime-sources-cache.outputs.cache-primary-key }}
+
+      - name: Restore Android NDK
+        # fetch_ndk_wsl.sh downloads the ~700 MB NDK zip from dl.google.com and
+        # unzips it on every run. The version is pinned in the script, so keying
+        # on that file is enough. The path must be literal: expressions like
+        # env.HOME are not expanded inside actions/cache path.
+        id: ndk-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/operit-android-runtime
+          key: ${{ runner.os }}-android-ndk-r29-beta4-${{ hashFiles('tools/android-runtime/fetch_ndk_wsl.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-android-ndk-
+
       - name: Fetch Android NDK
         run: bash tools/android-runtime/fetch_ndk_wsl.sh
+
+      - name: Save Android NDK
+        if: always() && steps.ndk-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/operit-android-runtime
+          key: ${{ steps.ndk-cache.outputs.cache-primary-key }}
 
       - name: Build Android terminal runtime
         run: |
@@ -242,6 +288,10 @@ jobs:
       # restore/save are split (same reason as the V8 cache below): a plain
       # actions/cache step only saves when the whole job succeeds, so a failure
       # in packaging would throw away the entire Rust compile.
+      # Same reasoning as the Flutter cache key below: hash only the dependency
+      # graph and build configuration, never the .rs sources. Hashing 30+ crates
+      # worth of source would create a fresh multi-GB entry on every upstream
+      # sync and evict the useful caches under the 10 GB budget.
       - name: Restore Rust bridge target
         id: rust-cache
         uses: actions/cache/restore@v4
@@ -250,13 +300,18 @@ jobs:
             apps/flutter/native/operit-flutter-bridge/target
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('apps/flutter/native/operit-flutter-bridge/Cargo.lock', '**/Cargo.toml', 'core/**/*.rs', 'hosts/**/*.rs', 'apps/flutter/native/operit-flutter-bridge/**/*.rs', 'tools/build_scripts/cargo_build.py') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-rust-${{ hashFiles('apps/flutter/native/operit-flutter-bridge/Cargo.lock', '**/Cargo.toml', 'tools/build_scripts/cargo_build.py') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-rust-
 
       # Flutter/Dart kernel and AGP intermediates. Without this, `flutter build`
       # recompiles every Dart file and re-runs AGP tasks that have no other
       # cache.
+      # The key deliberately hashes only dependency definitions, not Dart
+      # sources: hashing lib/**/*.dart would mint a new multi-GB entry on every
+      # UI edit, burn the 10 GB budget and evict the Rust and V8 caches. Source
+      # changes are handled by restore-keys (partial reuse) and by Gradle's own
+      # up-to-date checks.
       - name: Restore Flutter build outputs
         id: flutter-build-cache
         uses: actions/cache/restore@v4
@@ -264,7 +319,7 @@ jobs:
           path: |
             apps/flutter/app/build
             apps/flutter/app/.dart_tool
-          key: ${{ runner.os }}-${{ runner.arch }}-flutter-build-${{ hashFiles('apps/flutter/app/pubspec.lock', 'apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/lib/**/*.dart', 'apps/flutter/app/assets/**', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-flutter-build-${{ hashFiles('apps/flutter/app/pubspec.lock', 'apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-flutter-build-
 
