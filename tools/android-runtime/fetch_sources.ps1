@@ -7,19 +7,27 @@ $sourcesDir = Join-Path $runtimeDir "sources"
 New-Item -ItemType Directory -Force -Path $downloadsDir | Out-Null
 New-Item -ItemType Directory -Force -Path $sourcesDir | Out-Null
 
+# First-choice source: the pinned archives are mirrored as release assets so
+# runners pull them from the GitHub CDN instead of the upstream sites.
+# www.busybox.net is unreachable from hosted runners -- six consecutive
+# "Connection timed out (www.busybox.net:443)" attempts aborted build 46146865678
+# -- and the GNU/samba mirrors are slow enough to stall as well. The upstream
+# URLs below stay as fallbacks; the SHA-256 pin, not the origin, is what makes a
+# download trustworthy.
+$releaseBase = "https://github.com/042xianqi/OP2-Upstream/releases/download/runtime-sources-v1"
+
 $items = @(
     @{
         Name = "busybox-1.38.0"
         Url = "https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2"
-        # busybox.net is the only verified source for this tarball: every public
-        # mirror checked (kernel.org, gentoo distfiles, dotsrc, nluug, launchpad,
-        # ftp.gnu.org) returns 404, so there is no working fallback. It is also
-        # slow from shared CI IPs, which is why this needs more attempts and a
-        # longer per-attempt budget than the other archives. The SHA-256 pin is
-        # what makes retrying safe.
+        # busybox.net is the only verified upstream source for this tarball: every
+        # public mirror checked (kernel.org, gentoo distfiles, dotsrc, nluug,
+        # launchpad, ftp.gnu.org) returns 404, so there is no working upstream
+        # fallback. It is also effectively blocked from shared CI IPs, hence the
+        # release mirror above being the primary candidate.
         Mirrors = @()
-        Attempts = 6
-        TimeoutSec = 600
+        Attempts = 3
+        TimeoutSec = 300
         Archive = "busybox-1.38.0.tar.bz2"
         Sha256 = "34F9EA6FF8636F2C9241153B9114EEFA9E65674A45318AE1EF95BB5F31C53BB2"
         Extracted = "busybox-1.38.0"
@@ -104,7 +112,9 @@ foreach ($item in $items) {
     }
 
     if (-not $reuseCached) {
-        $candidates = @($item.Url) + @($item.Mirrors)
+        # Release mirror first, upstream second: the runner reaches the GitHub CDN
+        # reliably while several upstream hosts time out from CI networks.
+        $candidates = @("$releaseBase/$($item.Archive)") + @($item.Url) + @($item.Mirrors)
         $attempts = if ($item.ContainsKey("Attempts")) { $item.Attempts } else { 3 }
         $timeoutSec = if ($item.ContainsKey("TimeoutSec")) { $item.TimeoutSec } else { 300 }
         $downloaded = $false
