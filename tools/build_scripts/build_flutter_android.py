@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from app_build_options import add_app_build_options, apply_app_build_options, flutter_build_options
+
 import argparse
 import os
 import sys
@@ -81,6 +83,7 @@ def parse_args() -> argparse.Namespace:
         help="Override the Android applicationId so the build installs alongside the stock package",
     )
     parser.add_argument("--dist-dir", type=Path, default=DIST_DIR)
+    add_app_build_options(parser)
     return parser.parse_args()
 
 
@@ -122,6 +125,7 @@ def publish_android_apk(apk_path: Path, dist_dir: Path) -> Path:
 # Builds and verifies the ABI-specific Android release before publishing it.
 def main() -> int:
     args = parse_args()
+    apply_app_build_options(args)
     prepare_plugin_assets(flutter_assets=True)
     if not args.skip_signing:
         ensure_android_signing()
@@ -145,6 +149,7 @@ def main() -> int:
         "android-arm64",
         "--android-project-arg=operitRuntime=app",
     ]
+    command.extend(flutter_build_options(args))
     if args.build_name:
         command.extend(["--build-name", args.build_name])
     if args.build_number:

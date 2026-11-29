@@ -25,6 +25,7 @@ add_executable(${BINARY_NAME} WIN32
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
+target_compile_definitions(${BINARY_NAME} PRIVATE "$<$<CONFIG:Debug>:OPERIT_DEBUG_VARIANT>")
 
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")
@@ -159,6 +160,10 @@ file(GLOB_RECURSE OPERIT_PLUGIN_ASSET_INPUTS CONFIGURE_DEPENDS
   "${OPERIT_REPO_ROOT}/core/crates/runtime/application/assets/plugins/*"
 )
 list(APPEND OPERIT_NATIVE_INPUTS ${OPERIT_PLUGIN_ASSET_INPUTS})
+set(OPERIT_INFERENCE_OPTIONS "${OPERIT_REPO_ROOT}/apps/flutter/app/build/native-inference-options.txt")
+if(EXISTS "${OPERIT_INFERENCE_OPTIONS}")
+  list(APPEND OPERIT_NATIVE_INPUTS "${OPERIT_INFERENCE_OPTIONS}")
+endif()
 set(OPERIT_FLUTTER_BRIDGE_OUTPUT_DLL
   "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/operit_flutter_bridge.dll")
 set(OPERIT_LOCAL_LLM_OUTPUT_DLL

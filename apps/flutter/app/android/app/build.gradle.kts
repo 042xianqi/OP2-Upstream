@@ -194,10 +194,15 @@ android {
         // shares this build's keystore, so its permission name follows the same
         // prefix. Both the manifest permission reference and the bind target
         // must resolve to the companion that this build actually ships.
+        // Derived from operitApplicationId so -PoperitApplicationId=... keeps the
+        // pair consistent; debug/profile variants suffix ".debug" below.
         val resolvedAccessibilityApplicationId = "$operitApplicationId.accessibility"
+        manifestPlaceholders["operitAccessibilityPackage"] = resolvedAccessibilityApplicationId
+        buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$resolvedAccessibilityApplicationId\"")
         manifestPlaceholders["operitAccessibilityApplicationId"] = resolvedAccessibilityApplicationId
         buildConfigField("String", "OPERIT_ACCESSIBILITY_APPLICATION_ID", "\"$resolvedAccessibilityApplicationId\"")
         buildConfigField("String", "OPERIT_ACCESSIBILITY_SERVICE_CLASS", "\"$resolvedAccessibilityApplicationId.UiAutomationBinderService\"")
+
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -225,6 +230,22 @@ android {
             if (providers.gradleProperty("split-per-abi").orNull != "true") {
                 ndk.abiFilters.clear()
                 ndk.abiFilters.addAll(selectedOperitRustTargets.map { it.abi })
+            }
+            if (name in setOf("debug", "profile")) {
+                val debugAccessibilityPackage = "$resolvedAccessibilityApplicationId.debug"
+                manifestPlaceholders["operitAccessibilityPackage"] = debugAccessibilityPackage
+                manifestPlaceholders["operitAccessibilityApplicationId"] = debugAccessibilityPackage
+                buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$debugAccessibilityPackage\"")
+                buildConfigField("String", "OPERIT_ACCESSIBILITY_APPLICATION_ID", "\"$debugAccessibilityPackage\"")
+                buildConfigField("String", "OPERIT_ACCESSIBILITY_SERVICE_CLASS", "\"$debugAccessibilityPackage.UiAutomationBinderService\"")
+            }
+        }
+
+        debug {
+            if (!operitExternalRuntime) {
+                applicationIdSuffix = ".debug"
+                manifestPlaceholders["operitAppLabel"] = "Operit2 Debug"
+                manifestPlaceholders["operitShortcuts"] = "@xml/debug_shortcuts"
             }
         }
 
