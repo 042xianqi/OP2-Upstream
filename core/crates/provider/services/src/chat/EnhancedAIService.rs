@@ -11,12 +11,11 @@ use serde_json::{json, Value};
 
 use crate::chat::config::SystemPromptConfig::{
     PackageInfo, SystemPromptConfig, SystemPromptOptions, SystemPromptWithCustomOptions,
-    ToolExposureMode as SystemToolExposureMode,
 };
 use crate::chat::config::SystemToolPrompts::SystemToolPrompts;
 use crate::chat::enhance::ConversationService::{
     ConversationService, HistoryHookContext, PrepareConversationHistoryRequest,
-    PromptHistoryHookDispatcher, SystemPromptComposer, ToolExposureMode,
+    PromptHistoryHookDispatcher, SystemPromptComposer,
 };
 use crate::chat::enhance::MultiServiceManager::{MultiServiceManager, SharedAIServiceHandle};
 use crate::chat::enhance::ConversationContext::{ConversationContext, ConversationContextCache};
@@ -49,9 +48,6 @@ use super::TurnTokenUsage::{RequestTokenUsage, TurnTokenUsage};
 use operit_vfs::VisualFileSystem::VisualFileSystem;
 use crate::chat::config::SystemPromptConfig::WorkspacePathMapping;
 use operit_tools::runtime_support::{CoreRouteResumeContext, ToolRuntimeSupport};
-use operit_tools::tools::climode::CliToolModeSupport::{
-    CliToolModeSupport, ToolExposureMode as ResolvedToolExposureMode,
-};
 use operit_tools::tools::AIToolHandler::AIToolHandler;
 use operit_tools::ConversationMarkupManager::{
     ConversationMarkupManager, ToolResult, ENHANCED_EMPTY_RESPONSE_WARNING,
@@ -59,7 +55,7 @@ use operit_tools::ConversationMarkupManager::{
 };
 use operit_tools::ToolExecutionManager::{
     AITool as RuntimeAITool, RouteChangeIntent, ToolExecutionBatch, ToolExecutionManager,
-    ToolExposureMode as RuntimeToolExposureMode, ToolInvocation, ToolRuntimeContext,
+    ToolInvocation, ToolRuntimeContext,
 };
 use operit_util::stream::RevisableTextStream::{ResponseStreamItem, RevisableTextStream};
 use operit_util::stream::RevisableTextStream::{TextStreamEvent, TextStreamEventType};
@@ -588,7 +584,6 @@ pub struct SendMessageRuntime {
     pub chatModelHasDirectVideo: bool,
     pub chatModelHasDirectImage: bool,
     pub useToolCallApi: bool,
-    pub toolExposureMode: ToolExposureMode,
     pub modelConfig: ResolvedModelConfig,
     pub modelParameters: Vec<ModelParameter<Value>>,
     pub availableTools: Vec<ToolPrompt>,
@@ -846,10 +841,6 @@ impl SystemPromptComposer for RuntimeSystemPromptComposer {
                     chat_model_has_direct_audio: request.chat_model_has_direct_audio,
                     chat_model_has_direct_video: request.chat_model_has_direct_video,
                     use_tool_call_api: request.use_tool_call_api,
-                    tool_exposure_mode: match request.tool_exposure_mode {
-                        ToolExposureMode::Full => SystemToolExposureMode::FULL,
-                        ToolExposureMode::Cli => SystemToolExposureMode::CLI,
-                    },
                     host_environment,
                     enabled_packages,
                     mcp_servers,
@@ -1108,7 +1099,7 @@ impl EnhancedAIService {
         };
         let toolContext = toolRuntimeContextForConfiguration(
             &runtime.chatConfiguration, chatId.clone(), workspacePath.clone(),
-            workspaceFolders.clone(), &runtime.toolExposureMode,
+            workspaceFolders.clone(),
         )?;
         let hostContext = self.tool_handler.getContext();
         let fileDirectory = match hostContext.runtimeStorageHost {
@@ -1134,7 +1125,6 @@ impl EnhancedAIService {
                     chat_model_has_direct_video: chatModelHasDirectVideo,
                     use_tool_call_api: useToolCallApi,
                     chat_model_has_direct_image: chatModelHasDirectImage,
-                    tool_exposure_mode: runtime.toolExposureMode.clone(),
                     prompt_metadata: runtime.promptMetadata.clone(),
                     user_preferences_text: runtime.userPreferencesText.clone(),
                     intro_prompt: runtime.introPrompt.clone(),
@@ -1232,7 +1222,6 @@ impl EnhancedAIService {
         };
         let context = toolRuntimeContextForConfiguration(
             configuration, Some(chatId), options.workspacePath, options.workspaceFolders,
-            &ToolExposureMode::Full,
         )?;
         let mut manager = self.multi_service_manager.clone();
         ToolExecutionManager::scopeToolRuntimeContext(context,
@@ -1360,9 +1349,6 @@ impl EnhancedAIService {
             return Vec::new();
         }
         self.tool_handler.registerDefaultTools();
-        if runtime.toolExposureMode == ToolExposureMode::Cli {
-            return CliToolModeSupport::buildCliPublicToolPrompts(runtime.useEnglish);
-        }
         let host_environment = self.tool_handler.getHostEnvironmentDescriptor();
         let registered_tool_names = self.tool_handler.getAllToolNames();
         let categories = if runtime.useEnglish {
@@ -1415,7 +1401,7 @@ impl EnhancedAIService {
         );
         applyToolPromptComposeHooksToAvailableTools(
             tools, chatId, functionType, Some(promptFunctionType), runtime.useEnglish,
-            &runtime.chatConfiguration, workspacePath, workspaceFolders, &runtime.toolExposureMode,
+            &runtime.chatConfiguration, workspacePath, workspaceFolders,
         ).await
     }
 
@@ -1805,12 +1791,6 @@ impl EnhancedAIService {
             chatModelHasDirectVideo: modelConfig.capabilities.directVideo,
             chatModelHasDirectImage: modelConfig.capabilities.directImage,
             useToolCallApi: modelConfig.capabilities.toolCall,
-            toolExposureMode: match ResolvedToolExposureMode::resolve(
-                modelConfig.apiProviderType.clone(),
-            ) {
-                ResolvedToolExposureMode::CLI => ToolExposureMode::Cli,
-                ResolvedToolExposureMode::FULL => ToolExposureMode::Full,
-            },
             modelConfig,
             modelParameters,
             availableTools: Vec::new(),
@@ -1848,7 +1828,6 @@ impl EnhancedAIService {
             options.chatId.clone(),
             options.workspacePath.clone(),
             options.workspaceFolders.clone(),
-            &runtime.toolExposureMode,
         )?;
         let mut service = self.clone();
         let producerStream = responseStream.clone();
@@ -2240,7 +2219,7 @@ impl EnhancedAIService {
                 } else {
                     UsageRequestStatus::FAILED
                 });
-                turnUsage.finishRequest(&tokenRequest, runtimeSupport.as_ref()).await?;
+                turnUsage.finishRequest(&tokenRequest, runtimeSupport.as_ref()).await;
                 self.invalidateExecutionContext(
                     &mut execContext,
                     "sendMessage.provider.error".to_string(),
@@ -2347,7 +2326,7 @@ impl EnhancedAIService {
         } else if provider_stream.terminal_failure().is_some() {
             tokenRequest.markStatus(UsageRequestStatus::FAILED);
         }
-        let tokens = turnUsage.finishRequest(&tokenRequest, runtimeSupport.as_ref()).await?;
+        let tokens = turnUsage.finishRequest(&tokenRequest, runtimeSupport.as_ref()).await;
         if !self.isExecutionContextActive(&execContext) {
             self.unregisterExecutionContext(&execContext);
             return Ok(());
@@ -2797,7 +2776,7 @@ impl EnhancedAIService {
                 } else {
                     UsageRequestStatus::FAILED
                 });
-                turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await?;
+                turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await;
                 return Err(error);
             }
         };
@@ -2809,7 +2788,7 @@ impl EnhancedAIService {
 
         if !self.isExecutionContextActive(context) {
             tokenRequest.markStatus(UsageRequestStatus::CANCELLED);
-            turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await?;
+            turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await;
             return Ok(false);
         }
 
@@ -2821,7 +2800,7 @@ impl EnhancedAIService {
 
         if !self.isExecutionContextActive(context) {
             tokenRequest.markStatus(UsageRequestStatus::CANCELLED);
-            turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await?;
+            turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await;
             return Ok(false);
         }
 
@@ -2879,7 +2858,7 @@ impl EnhancedAIService {
         } else if response.terminal_failure().is_some() {
             tokenRequest.markStatus(UsageRequestStatus::FAILED);
         }
-        let tokens = turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await?;
+        let tokens = turnUsage.finishRequest(&tokenRequest, self.provider_runtime_context.support()).await;
         if !self.isExecutionContextActive(context) {
             return Ok(false);
         }
@@ -2967,8 +2946,20 @@ impl EnhancedAIService {
 
             let continuation = match self.completeResponseRound(collector, context, disableWarning) {
                 ResponseRoundAction::Complete => return Ok(()),
-                ResponseRoundAction::Continue(continuation) => continuation,
+                ResponseRoundAction::Continue(continuation) => {
+                    if context.roundManager.roundIndex >= 100 {
+                        return Err(AiServiceError::RequestFailed(
+                            "Maximum of 100 model rounds reached before the turn completed".into(),
+                        ));
+                    }
+                    continuation
+                },
                 ResponseRoundAction::ExecuteTools(invocations) => {
+                    if context.roundManager.roundIndex >= 100 {
+                        return Err(AiServiceError::RequestFailed(
+                            "Maximum of 100 model rounds reached before the turn completed".into(),
+                        ));
+                    }
                     if runtime.textOnly { return Err(AiServiceError::RequestFailed("Text-only replies cannot execute tools".into())); }
                     let Some(continuation) = self
                         .handleToolInvocation(
@@ -3253,10 +3244,6 @@ impl EnhancedAIService {
             return Ok(None);
         }
 
-        let toolExposureMode = match runtime.toolExposureMode {
-            ToolExposureMode::Cli => RuntimeToolExposureMode::CLI,
-            ToolExposureMode::Full => RuntimeToolExposureMode::FULL,
-        };
         let toolBatch = context.awaitExecution(
             ToolExecutionManager::executeInvocations(
                 &toolInvocations,
@@ -3266,7 +3253,6 @@ impl EnhancedAIService {
                 participantId.clone(),
                 context.workspacePath.clone(),
                 context.workspaceFolders.clone(),
-                toolExposureMode,
                 runtime.chatConfiguration.extensionOwner.clone(),
                 runtime.chatConfiguration.executionData.clone(),
             ),
@@ -3387,7 +3373,7 @@ impl EnhancedAIService {
         let turnUsage = self.turnTokenUsage();
         self.invalidateAllExecutionContexts("cancelConversation".to_string());
         self.multi_service_manager.cancelAllStreaming().await;
-        let usageResult = turnUsage
+        turnUsage
             .finishCurrentRequest(self.provider_runtime_context.support()).await;
         self.input_processing_state
             .set_value(InputProcessingState::Idle);
@@ -3399,7 +3385,7 @@ impl EnhancedAIService {
             shared.current_complete_callback_registered = false;
         }
         AppLogger::v_with_level(TAG, "Conversation cancellation complete", operit_util::AppLogger::VERBOSE_LEVEL_2);
-        usageResult
+        Ok(())
     }
 
     pub fn cancelAllToolExecutions(&mut self) {
@@ -3562,7 +3548,7 @@ fn apply_finalized_current_user_turn(
 
 /// Resolves proxy wrappers to the concrete tool name shown to users and callbacks.
 fn resolveToolDisplayName(tool: &RuntimeAITool) -> String {
-    if tool.name != "package_proxy" && tool.name != "proxy" {
+    if tool.name != "package_proxy" {
         return tool.name.clone();
     }
     tool.parameters
@@ -3800,10 +3786,9 @@ async fn applyToolPromptComposeHooksToAvailableTools(
     configuration: &ChatConfigurationResult,
     workspacePath: Option<String>,
     workspaceFolders: Vec<String>,
-    exposureMode: &ToolExposureMode,
 ) -> Result<Vec<ToolPrompt>, AiServiceError> {
     let toolContext = toolRuntimeContextForConfiguration(
-        configuration, chatId.clone(), workspacePath, workspaceFolders, exposureMode,
+        configuration, chatId.clone(), workspacePath, workspaceFolders,
     )?;
     let hookContext = ToolExecutionManager::scopeToolRuntimeContext(toolContext,
         PromptHookRegistry::dispatchToolPromptComposeHooks(PromptHookContext {
@@ -3836,21 +3821,6 @@ fn configureModelFileRead(
     directVideo: bool,
     recognitionIntent: Option<&str>,
 ) {
-    if tool.name == "proxy" && resolveToolDisplayName(tool) == "read_file" {
-        if let Some(parameter) = tool.parameters.iter_mut().find(|parameter| parameter.name == "params") {
-            // Malformed envelopes remain unchanged so the ordinary proxy validator reports them.
-            if let Ok(parameters) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&parameter.value) {
-                let mut target = operit_tools::ToolExecutionManager::ToolCall {
-                    name: "read_file".into(), parameters: parameters.into_iter().collect(),
-                }.toLegacyTool();
-                configureModelFileRead(&mut target, directImage, directAudio, directVideo, recognitionIntent);
-                parameter.value = serde_json::to_string(
-                    &operit_tools::ToolExecutionManager::ToolCall::from(&target).parameters,
-                ).expect("Tool parameters are serializable JSON values");
-            }
-        }
-        return;
-    }
     if tool.name != "read_file" { return; }
     tool.parameters.retain(|parameter| !matches!(parameter.name.as_str(),
         "direct_image" | "direct_audio" | "direct_video" | "intent"));
@@ -3896,21 +3866,7 @@ mod model_file_read_tests {
         }
     }
 
-    /// Applies the same media policy through CLI proxy envelopes without exposing media switches.
-    #[test]
-    fn configures_cli_proxy_model_read() {
-        let mut tool = RuntimeAITool { name: "proxy".into(), parameters: vec![
-            ToolParameter { name: "tool_name".into(), value: "read_file".into() },
-            ToolParameter { name: "params".into(), value: r#"{"path":"a.png","offset":2,"direct_image":true}"#.into() },
-        ] };
-        configureModelFileRead(&mut tool, false, true, false, None);
-        let params: serde_json::Value = serde_json::from_str(&tool.parameters[1].value).unwrap();
-        assert_eq!(params["path"], "a.png");
-        assert_eq!(params["offset"], "2");
-        assert_eq!(params["direct_image"], "false");
-        assert_eq!(params["direct_audio"], "true");
-        assert!(params.get("intent").is_none());
-    }
+
 }
 
 /// Constructs the native-authenticated tool snapshot from this turn's already-resolved configuration.
@@ -3919,7 +3875,6 @@ fn toolRuntimeContextForConfiguration(
     chatId: Option<String>,
     workspacePath: Option<String>,
     workspaceFolders: Vec<String>,
-    exposureMode: &ToolExposureMode,
 ) -> Result<ToolRuntimeContext, AiServiceError> {
     configuration.validate().map_err(AiServiceError::RequestFailed)?;
     let context = ToolRuntimeContext {
@@ -3928,10 +3883,6 @@ fn toolRuntimeContextForConfiguration(
         callerParticipantId: Some(configuration.profile.id.clone()),
         workspacePath,
         workspaceFolders,
-        toolExposureMode: match exposureMode {
-            ToolExposureMode::Cli => RuntimeToolExposureMode::CLI,
-            ToolExposureMode::Full => RuntimeToolExposureMode::FULL,
-        },
         extensionOwner: configuration.extensionOwner.clone(),
         executionData: configuration.executionData.clone(),
     };

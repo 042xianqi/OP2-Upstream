@@ -27,6 +27,8 @@ pub use SerialPort::NativeSerialPortHost;
 pub use operit_host_native_filesystem::{grepCode, NativeFileAppendHandle, PosixFileSystemHost};
 #[cfg(feature = "http")]
 pub use operit_host_native_http::{NativeHttpHost, NativeHttpServerHost};
+#[cfg(feature = "web-visit")]
+pub use operit_host_native_http::NativeHttpWebVisitHost;
 #[cfg(all(feature = "scheduler", not(target_arch = "wasm32")))]
 pub use operit_host_native_scheduler::NativeHostJavaScriptRuntimeHost;
 #[cfg(all(feature = "scheduler", not(target_arch = "wasm32")))]
@@ -55,6 +57,8 @@ pub mod Tcp;
     not(any(target_os = "espidf", target_arch = "wasm32"))
 ))]
 pub use Tcp::NativeTcpHost;
+#[cfg(all(feature = "tcp", not(any(target_os = "espidf", target_arch = "wasm32"))))]
+pub use operit_host_native_ice::NativeIceHost;
 
 #[cfg(not(any(target_os = "espidf", target_arch = "wasm32")))]
 pub use operit_host_native_scheduler::{

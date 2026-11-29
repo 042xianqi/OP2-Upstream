@@ -20,7 +20,6 @@ use operit_host_linux_native::{
     LinuxRuntimeStorageHost as NativeRuntimeStorageHost,
     LinuxServiceDiscoveryHost as NativeServiceDiscoveryHost,
     LinuxSystemOperationHost as NativeSystemOperationHost, LinuxTerminalHost as NativeTerminalHost,
-    LinuxWebVisitHost as NativeWebVisitHost,
 };
 #[cfg(target_os = "macos")]
 use operit_host_macos_native::{
@@ -34,9 +33,8 @@ use operit_host_macos_native::{
     MacosRuntimeStorageHost as NativeRuntimeStorageHost,
     MacosServiceDiscoveryHost as NativeServiceDiscoveryHost,
     MacosSystemOperationHost as NativeSystemOperationHost, MacosTerminalHost as NativeTerminalHost,
-    MacosWebVisitHost as NativeWebVisitHost,
 };
-use operit_host_native_common::NativeHostJavaScriptRuntimeHost;
+use operit_host_native_common::{NativeHostJavaScriptRuntimeHost, NativeHttpWebVisitHost};
 #[cfg(windows)]
 use operit_host_windows_native::{
     WindowsAudioPlaybackHost as NativeAudioPlaybackHost,
@@ -51,7 +49,7 @@ use operit_host_windows_native::{
     WindowsRuntimeStorageHost as NativeRuntimeStorageHost,
     WindowsServiceDiscoveryHost as NativeServiceDiscoveryHost,
     WindowsSystemOperationHost as NativeSystemOperationHost,
-    WindowsTerminalHost as NativeTerminalHost, WindowsWebVisitHost as NativeWebVisitHost,
+    WindowsTerminalHost as NativeTerminalHost,
 };
 use operit_proxy_local::LocalCoreProxy;
 use operit_runtime::core::application::OperitApplication::OperitApplication;
@@ -160,7 +158,7 @@ fn create_cli_host_manager_with_toast_host(toastHost: Arc<dyn ToastHost>) -> Hos
         };
     let mut context = HostManager::withFileSystemWebVisitSystemOperationAndManagedRuntimeHosts(
         Arc::new(NativeFileSystemHost::new()),
-        Arc::new(NativeWebVisitHost::new()),
+        Arc::new(NativeHttpWebVisitHost::new()),
         Arc::new(NativeHttpHost::new()),
         Arc::new(NativeSystemOperationHost::new()),
         Arc::new(NativeManagedRuntimeHost::new()),
@@ -171,6 +169,7 @@ fn create_cli_host_manager_with_toast_host(toastHost: Arc<dyn ToastHost>) -> Hos
     .withToastHost(toastHost)
     .withHostSecretStore(hostSecretStore)
     .withTcpHost(Arc::new(operit_host_native_common::NativeTcpHost))
+    .withIceHost(Arc::new(operit_host_native_common::NativeIceHost))
     .withHttpServerHost(Arc::new(operit_host_native_common::NativeHttpServerHost))
     .withWebSocketHost(Arc::new(NativeHttpHost::new()))
     .withSerialPortHost(Arc::new(operit_host_native_common::NativeSerialPortHost))
@@ -188,7 +187,10 @@ fn create_cli_host_manager_with_toast_host(toastHost: Arc<dyn ToastHost>) -> Hos
         context = context.withAudioPlaybackHost(Arc::new(NativeAudioPlaybackHost::new()));
         context = context.withBluetoothHost(Arc::new(NativeBluetoothHost::new()));
     }
-    context = context.withHostRuntimeEventHost(Arc::new(NativeHostRuntimeEventHost::new()));
+    #[cfg(target_os = "linux")]
+    { context = context.withHostRuntimeEventHost(Arc::new(NativeHostRuntimeEventHost::headless())); }
+    #[cfg(not(target_os = "linux"))]
+    { context = context.withHostRuntimeEventHost(Arc::new(NativeHostRuntimeEventHost::new())); }
     context = context
         .withHostRuntimeEventSchedulerHost(Arc::new(NativeHostRuntimeEventSchedulerHost::new()));
     context = context

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock, RwLock};
 
 #[path = "compat/v1/ChatArchive.rs"]
@@ -20,14 +20,13 @@ use operit_providers::chat::llmprovider::ThinkingDialect::RequestThinking;
 use operit_providers::chat::EnhancedAIService::EnhancedAIService;
 use operit_providers::runtime_support::ProviderRuntimeContext;
 use operit_tools::runtime_support::{
-    CachedMcpToolInfo, CoreNodeToolRuntime, CoreRouteChangeHandler, CoreRouteResumeContext,
+    CoreNodeToolRuntime, CoreRouteChangeHandler, CoreRouteResumeContext,
     RuntimeBundledExternalSkillAsset,
     RuntimeChatCallRequest, RuntimeChatSendRequest,
-    RuntimeChatSlot, RuntimeCoreNodeRouteState, RuntimePluginAsset, RuntimeSkillCatalogEntry,
+    RuntimeChatSlot, RuntimeCoreNodeRouteState, RuntimePluginAsset,
     RuntimeStructuredEditAction, RuntimeStructuredEditOperation, ToolRuntimeSupport,
     ToolRuntimeSupportFuture,
 };
-use operit_tools::tools::mcp_runtime::MCPLocalServer::MCPLocalServer;
 use operit_tools::tools::packTool::RuntimePackageManager::RuntimePackageManager;
 use operit_tools::tools::skill::SkillManager::SkillManager;
 use operit_tools::tools::AIToolHandler::AIToolHandler;
@@ -413,18 +412,6 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
         crate::data::preferences::TtsConfigManager::TtsConfigManager::getInstance().setCurrentTtsConfigId(&id)
     }
 
-    /// Applies the same actual tool-prompt registrations to the CLI model-facing catalog.
-    #[allow(non_snake_case)]
-    fn filterToolCatalog<'a>(&'a self, entries: Vec<operit_tools::tools::climode::CliToolModeSupport::HiddenToolCatalogEntry>, context: operit_tools::ToolExecutionManager::ToolRuntimeContext) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<operit_tools::tools::climode::CliToolModeSupport::HiddenToolCatalogEntry>, String>> + Send + 'a>>{
-        let manager = self
-            .runtimeBindings()
-            .map(|bindings| bindings.toolHandler.getOrCreatePackageManager());
-        Box::pin(async move {
-            let manager = RuntimePackageManager::readySnapshot(manager?).await?;
-            crate::plugins::toolpkg::ToolPkgToolLifecycleBridge::ToolPkgToolLifecycleBridge::filterToolCatalog(&manager, entries, &context).await
-        })
-    }
-
     /// Reads each actual canonical tool-source registry after readiness, without heuristic name classification.
     #[allow(non_snake_case)]
     fn readToolSourceCatalog<'a>(
@@ -566,75 +553,6 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
         categories
             .into_iter()
             .map(providerCategoryToModel)
-            .collect()
-    }
-
-    /// Returns AI-visible built-in tool names.
-    #[allow(non_snake_case)]
-    fn buildBuiltinToolNameSet(
-        &self,
-        useEnglish: bool,
-        hostEnvironment: &HostEnvironmentDescriptor,
-    ) -> BTreeSet<String> {
-        let categories = if useEnglish {
-            ProviderToolPrompts::SystemToolPrompts::getAIAllCategoriesEnForHost(
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                &[],
-                hostEnvironment,
-            )
-        } else {
-            ProviderToolPrompts::SystemToolPrompts::getAIAllCategoriesCnForHost(
-                false,
-                false,
-                false,
-                false,
-                false,
-                false,
-                &[],
-                hostEnvironment,
-            )
-        };
-        categories
-            .into_iter()
-            .flat_map(|category| category.tools.into_iter())
-            .map(|tool| tool.name)
-            .collect()
-    }
-
-    /// Returns AI-visible skill package metadata.
-    #[allow(non_snake_case)]
-    fn aiVisibleSkillPackages(&self) -> Vec<RuntimeSkillCatalogEntry> {
-        SkillManager::fromDefaultPaths(
-            Arc::new(self.hostManager.vfs().expect("ToolRuntimeSupportService requires VFS")),
-        )
-        .getAvailableSkills()
-        .into_iter()
-        .filter(|(name, _)| SkillVisibilityPreferences::getInstance().isSkillVisibleToAi(name))
-        .map(|(name, skill)| RuntimeSkillCatalogEntry {
-            name,
-            description: skill.description,
-        })
-        .collect()
-    }
-
-    /// Returns cached MCP tool descriptions for a server.
-    #[allow(non_snake_case)]
-    fn cachedMcpTools(&self, serverName: &str) -> Vec<CachedMcpToolInfo> {
-        MCPLocalServer::getInstance(&self.hostManager)
-            .getCachedTools(serverName)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|tool| CachedMcpToolInfo {
-                name: tool.name,
-                description: tool.description,
-                inputSchema: tool.inputSchema,
-                cachedAt: tool.cachedAt,
-            })
             .collect()
     }
 
@@ -1087,7 +1005,7 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
             })?;
             let completedAtMs = operit_host_api::TimeUtils::currentTimeMillis();
             if request.recordTokenUsage {
-                let (inputTokens, cachedInputTokens, cacheWriteTokens, reasoningTokens, outputTokens) = {
+                let (inputTokens, cachedInputTokens, cacheWriteTokens, reasoningTokens, outputTokens, reportedUsage) = {
                     let provider = aiService.lock().await;
                     (
                         provider.input_token_count(),
@@ -1095,18 +1013,17 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                         provider.cache_write_input_token_count(),
                         provider.reasoning_token_count(),
                         provider.output_token_count(),
+                        provider.reported_token_usage(),
                     )
                 };
-                service
-                    .provider_runtime_context
-                    .support()
-                    .updateTokensForProviderModel(
+                if let Some(reported) = &reportedUsage {
+                    service.provider_runtime_context.support().updateTokensForProviderModel(
                         &providerModel,
-                        inputTokens,
-                        outputTokens,
-                        cachedInputTokens,
-                    )
-                    .map_err(|error| error.to_string())?;
+                        reported.totalInputTokens.unwrap_or(0),
+                        reported.billed_output_tokens().unwrap_or(0),
+                        reported.cachedInputTokens.unwrap_or(0),
+                    ).map_err(|error| error.to_string())?;
+                }
                 let totalDurationMs = (completedAtMs - startedAtMs).max(0);
                 let waitDurationMs = firstOutputAtMs
                     .map(|first| (first - startedAtMs).max(0))
@@ -1114,23 +1031,17 @@ impl ToolRuntimeSupport for RuntimeToolSupport {
                 let outputDurationMs = firstOutputAtMs
                     .map(|first| (completedAtMs - first).max(0))
                     .unwrap_or(0);
-                let (estimatedCost, currency) = match modelConfig.pricing.as_ref() {
-                    Some(pricing) => (
-                        operit_model::ProviderQuota::calculate_model_cost(
-                            pricing,
-                            inputTokens,
-                            cachedInputTokens,
-                            cacheWriteTokens,
-                            outputTokens,
-                        ),
-                        operit_model::ProviderQuota::pricing_currency_code(&pricing.currency)
-                            .to_string(),
-                    ),
+                let (estimatedCost, currency) = match modelConfig.pricing.as_ref().and_then(|pricing| {
+                    reportedUsage.as_ref().and_then(|usage| usage.estimated_cost(pricing))
+                        .map(|cost| (cost, operit_model::ProviderQuota::pricing_currency_code(&pricing.currency).to_string()))
+                }) {
+                    Some(cost) => cost,
                     None => (0.0, String::new()),
                 };
                 operit_store::repository::UsageStatisticsStore::UsageStatisticsStore::new()
                     .recordProviderModelRequestDetailed(
                         operit_store::repository::UsageStatisticsStore::UsageRequestCapture {
+                            reportedUsage,
                             providerModel,
                             functionType: request.functionType,
                             source: operit_store::repository::UsageStatisticsStore::UsageRequestSource::CHAT_RESPONSE,

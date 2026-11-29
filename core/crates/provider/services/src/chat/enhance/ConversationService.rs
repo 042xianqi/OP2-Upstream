@@ -18,7 +18,7 @@ use operit_model::FunctionType::FunctionType;
 use operit_model::ModelParameter::ModelParameter;
 use operit_model::PromptTurn::{PromptTurn, PromptTurnKind};
 use operit_model::ProviderQuota::{
-    calculate_model_cost, pricing_currency_code, UsageRequestStatus,
+    UsageRequestStatus,
 };
 use operit_store::repository::UsageStatisticsStore::{
     UsageRequestCapture, UsageRequestSource, UsageStatisticsStore,
@@ -61,14 +61,6 @@ impl SummaryTriggerContext {
     }
 }
 
-/// Controls how much tool metadata is exposed in prompt history.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ToolExposureMode {
-    /// Exposes the full native tool surface.
-    Full,
-    /// Exposes the command-line oriented tool surface.
-    Cli,
-}
 
 /// Inputs required to build model-ready prompt history for one chat request.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,7 +80,6 @@ pub struct PrepareConversationHistoryRequest {
     pub chat_model_has_direct_video: bool,
     pub use_tool_call_api: bool,
     pub chat_model_has_direct_image: bool,
-    pub tool_exposure_mode: ToolExposureMode,
     pub prompt_metadata: BTreeMap<String, String>,
     pub user_preferences_text: String,
     pub intro_prompt: String,
@@ -584,7 +575,7 @@ impl ConversationService {
             return Err(AiServiceError::RequestFailed("Conversation summary attempted to call a tool".into()));
         }
         let mut summaryContent = ChatMarkupRegex::remove_meta_tags(&removeThinkingContent(content.trim()));
-        let (usage, cacheWriteTokens, reasoningTokens) = {
+        let (usage, cacheWriteTokens, reasoningTokens, reportedUsage) = {
             let service = summaryService.lock().await;
             (
                 TokenCounts {
@@ -594,6 +585,7 @@ impl ConversationService {
                 },
                 service.cache_write_input_token_count(),
                 service.reasoning_token_count(),
+                service.reported_token_usage(),
             )
         };
         operit_util::AppLogger::AppLogger::i("ConversationService", &format!(
@@ -635,25 +627,24 @@ impl ConversationService {
         );
         summaryContent = ChatMarkupRegex::remove_meta_tags(&summaryContent);
         validateSummaryContent(&summaryContent)?;
-        self.runtime_context
-            .support()
-            .updateTokensForProviderModel(
+        if let Some(reported) = &reportedUsage {
+            self.runtime_context.support().updateTokensForProviderModel(
                 &providerModel,
-                usage.input,
-                usage.output,
-                usage.cached_input,
-            )
-            .map_err(AiServiceError::RequestFailed)?;
-        let (estimatedCost, currency) = match summaryConfig.pricing.as_ref() {
-            Some(pricing) => (
-                calculate_model_cost(pricing, usage.input, usage.cached_input,
-                    cacheWriteTokens, usage.output),
-                pricing_currency_code(&pricing.currency).to_string(),
-            ),
+                reported.totalInputTokens.unwrap_or(0),
+                reported.billed_output_tokens().unwrap_or(0),
+                reported.cachedInputTokens.unwrap_or(0),
+            ).map_err(AiServiceError::RequestFailed)?;
+        }
+        let (estimatedCost, currency) = match summaryConfig.pricing.as_ref().and_then(|pricing| {
+            reportedUsage.as_ref().and_then(|usage| usage.estimated_cost(pricing))
+                .map(|cost| (cost, operit_model::ProviderQuota::pricing_currency_code(&pricing.currency).to_string()))
+        }) {
+            Some(cost) => cost,
             None => (0.0, String::new()),
         };
         UsageStatisticsStore::new()
             .recordProviderModelRequestDetailed(UsageRequestCapture {
+                reportedUsage,
                 providerModel,
                 functionType: FunctionType::SUMMARY,
                 source: UsageRequestSource::SUMMARY_GENERATION,
@@ -743,7 +734,7 @@ impl ConversationService {
         .await?;
         let completedAtMs = currentTimeMillis();
         let title = sanitizeConversationTitle(&removeThinkingContent(&title_content));
-        let (input_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, output_tokens) = {
+        let (input_tokens, cached_input_tokens, cache_write_tokens, reasoning_tokens, output_tokens, reportedUsage) = {
             let service = title_service.lock().await;
             (
                 service.input_token_count(),
@@ -751,17 +742,17 @@ impl ConversationService {
                 service.cache_write_input_token_count(),
                 service.reasoning_token_count(),
                 service.output_token_count(),
+                service.reported_token_usage(),
             )
         };
-        self.runtime_context
-            .support()
-            .updateTokensForProviderModel(
+        if let Some(reported) = &reportedUsage {
+            self.runtime_context.support().updateTokensForProviderModel(
                 &provider_model,
-                input_tokens,
-                output_tokens,
-                cached_input_tokens,
-            )
-            .map_err(AiServiceError::RequestFailed)?;
+                reported.totalInputTokens.unwrap_or(0),
+                reported.billed_output_tokens().unwrap_or(0),
+                reported.cachedInputTokens.unwrap_or(0),
+            ).map_err(AiServiceError::RequestFailed)?;
+        }
         let totalDurationMs = (completedAtMs - startedAtMs).max(0);
         let waitDurationMs = firstOutputAtMs
             .map(|first| (first - startedAtMs).max(0))
@@ -769,16 +760,16 @@ impl ConversationService {
         let outputDurationMs = firstOutputAtMs
             .map(|first| (completedAtMs - first).max(0))
             .unwrap_or(0);
-        let (estimatedCost, currency) = match titleConfig.pricing.as_ref() {
-            Some(pricing) => (
-                calculate_model_cost(pricing, input_tokens, cached_input_tokens,
-                    cache_write_tokens, output_tokens),
-                pricing_currency_code(&pricing.currency).to_string(),
-            ),
+        let (estimatedCost, currency) = match titleConfig.pricing.as_ref().and_then(|pricing| {
+            reportedUsage.as_ref().and_then(|usage| usage.estimated_cost(pricing))
+                .map(|cost| (cost, operit_model::ProviderQuota::pricing_currency_code(&pricing.currency).to_string()))
+        }) {
+            Some(cost) => cost,
             None => (0.0, String::new()),
         };
         UsageStatisticsStore::new()
             .recordProviderModelRequestDetailed(UsageRequestCapture {
+                reportedUsage,
                 providerModel: provider_model,
                 functionType: FunctionType::TITLE_GENERATION,
                 source: UsageRequestSource::TITLE_GENERATION,
@@ -948,10 +939,6 @@ fn build_prepare_history_metadata(
     metadata.insert(
         "chatModelHasDirectImage".to_string(),
         request.chat_model_has_direct_image.to_string(),
-    );
-    metadata.insert(
-        "toolExposureMode".to_string(),
-        format!("{:?}", request.tool_exposure_mode),
     );
     metadata
 }

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::db::AppDatabase::AppDatabase;
 use operit_model::FunctionType::FunctionType;
+use operit_model::ProviderUsageSnapshot::ProviderUsageSnapshot;
 use operit_model::ProviderQuota::{UsageRequestStatus, UsageResetScope};
 
 pub const USAGE_SYNC_DOMAIN: &str = "usage";
@@ -30,6 +31,8 @@ pub enum UsageRequestSource {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(non_snake_case)]
 pub struct UsageRequestRecord {
+    #[serde(default)]
+    pub reportedUsage: Option<ProviderUsageSnapshot>,
     pub id: String,
     pub createdAtMs: i64,
     pub providerModel: String,
@@ -72,6 +75,8 @@ pub struct UsageRequestRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(non_snake_case)]
 pub struct UsageRequestCapture {
+    #[serde(default)]
+    pub reportedUsage: Option<ProviderUsageSnapshot>,
     pub providerModel: String,
     pub functionType: FunctionType,
     pub source: UsageRequestSource,
@@ -166,7 +171,7 @@ impl UsageStatisticsStore {
                     cachedInputTokens, cacheWriteTokens, reasoningTokens,
                     waitDurationMs, outputDurationMs, totalDurationMs, status,
                     originNodeId, providerId, keyId, keyFingerprint,
-                    estimatedCost, currency, stream
+                    estimatedCost, currency, stream, reportedUsage
                 FROM usage_request_records
                 ORDER BY createdAtMs ASC, id ASC
                 "#,
@@ -179,14 +184,29 @@ impl UsageStatisticsStore {
     }
 
     #[allow(non_snake_case)]
-    /// Deletes every recorded provider model request.
-    pub fn clearAllRequestRecords(&self) -> Result<(), String> {
+    /// Reads one chat's recorded requests using exact chat identity and chronological order.
+    pub fn getRequestRecordsByChat(&self, chatId: &str) -> Result<Vec<UsageRequestRecord>, String> {
         let database = AppDatabase::default().map_err(|error| error.to_string())?;
         database
             .store()
-            .execute("DELETE FROM usage_request_records", sqliteParams![])
-            .map_err(|error| error.to_string())?;
-        Ok(())
+            .queryRows(
+                r#"
+                SELECT id, createdAtMs, providerModel, provider, modelName,
+                    functionType, source, chatId, inputTokens, outputTokens,
+                    cachedInputTokens, cacheWriteTokens, reasoningTokens,
+                    waitDurationMs, outputDurationMs, totalDurationMs, status,
+                    originNodeId, providerId, keyId, keyFingerprint,
+                    estimatedCost, currency, stream, reportedUsage
+                FROM usage_request_records
+                WHERE chatId = ?1
+                ORDER BY createdAtMs ASC, id ASC
+                "#,
+                sqliteParams![chatId],
+            )
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|row| mapUsageRequestRecord(&row).map_err(|error| error.to_string()))
+            .collect()
     }
 
     #[allow(non_snake_case)]
@@ -195,23 +215,21 @@ impl UsageStatisticsStore {
         let database = AppDatabase::default().map_err(|error| error.to_string())?;
         match scope {
             UsageResetScope::LOCAL_ONLY => {
-                if let Some(localNodeId) = CoreNodeIdentityStore::localNodeId() {
-                    database
-                        .store()
-                        .execute(
-                            "DELETE FROM usage_request_records WHERE originNodeId = '' OR originNodeId = ?1",
-                            sqliteParams![localNodeId],
-                        )
-                        .map_err(|error| error.to_string())?;
-                } else {
-                    database
-                        .store()
-                        .execute("DELETE FROM usage_request_records", sqliteParams![])
-                        .map_err(|error| error.to_string())?;
-                }
+                let localNodeId = CoreNodeIdentityStore::localNodeId();
                 database
                     .store()
-                    .execute("DELETE FROM token_usage_records", sqliteParams![])
+                    .transaction(|transaction| {
+                        if let Some(localNodeId) = localNodeId {
+                            transaction.execute(
+                                "DELETE FROM usage_request_records WHERE originNodeId = '' OR originNodeId = ?1",
+                                sqliteParams![localNodeId],
+                            )?;
+                        } else {
+                            transaction.execute("DELETE FROM usage_request_records", sqliteParams![])?;
+                        }
+                        transaction.execute("DELETE FROM token_usage_records", sqliteParams![])?;
+                        Ok(())
+                    })
                     .map_err(|error| error.to_string())?;
             }
             UsageResetScope::ALL_DEVICES_IN_SPACE => {
@@ -265,17 +283,6 @@ impl UsageStatisticsStore {
             .into_iter()
             .map(|row| mapTokenStatsModel(&row).map_err(|error| error.to_string()))
             .collect()
-    }
-
-    #[allow(non_snake_case)]
-    /// Removes token ledger entries while retaining configured pricing identities.
-    pub fn clearAllTokenUsageRecords(&self) -> Result<(), String> {
-        let database = AppDatabase::default().map_err(|error| error.to_string())?;
-        database
-            .store()
-            .execute("DELETE FROM token_usage_records", sqliteParams![])
-            .map_err(|error| error.to_string())?;
-        Ok(())
     }
 
     #[allow(non_snake_case)]
@@ -409,9 +416,10 @@ impl UsageStatisticsStore {
     }
 
     #[allow(non_snake_case)]
-    /// Records token usage for one provider model request.
+    /// Records token usage for one provider model request attributed to its provider configuration.
     pub fn recordProviderModelRequest(
         &self,
+        providerId: String,
         providerModel: String,
         functionType: FunctionType,
         source: UsageRequestSource,
@@ -421,6 +429,14 @@ impl UsageStatisticsStore {
         cachedInputTokens: i64,
     ) -> Result<UsageRequestRecord, String> {
         self.recordProviderModelRequestDetailed(UsageRequestCapture {
+            reportedUsage: Some(ProviderUsageSnapshot {
+                totalInputTokens: Some(inputTokens.max(0)),
+                uncachedInputTokens: Some(inputTokens.saturating_sub(cachedInputTokens).max(0)),
+                cachedInputTokens: Some(cachedInputTokens.max(0)),
+                outputTokens: Some(outputTokens.max(0)),
+                reasoningIncludedInOutput: true,
+                ..Default::default()
+            }),
             providerModel,
             functionType,
             source,
@@ -435,7 +451,7 @@ impl UsageStatisticsStore {
             totalDurationMs: 0,
             status: UsageRequestStatus::COMPLETED,
             originNodeId: String::new(),
-            providerId: String::new(),
+            providerId,
             keyId: String::new(),
             keyFingerprint: String::new(),
             estimatedCost: 0.0,
@@ -456,7 +472,14 @@ impl UsageStatisticsStore {
         } else {
             capture.originNodeId.trim().to_string()
         };
+        let usage = capture.reportedUsage.as_ref();
+        let inputTokens = usage.and_then(|usage| usage.totalInputTokens).unwrap_or(0);
+        let cachedInputTokens = usage.and_then(|usage| usage.cachedInputTokens).unwrap_or(0);
+        let outputTokens = usage.and_then(ProviderUsageSnapshot::billed_output_tokens).unwrap_or(0);
+        let cacheWriteTokens = usage.and_then(|usage| usage.cacheWriteTokens).unwrap_or(0);
+        let reasoningTokens = usage.and_then(|usage| usage.reasoningTokens).unwrap_or(0);
         let record = UsageRequestRecord {
+            reportedUsage: capture.reportedUsage,
             id: Uuid::new_v4().to_string(),
             createdAtMs: currentTimeMillis(),
             providerModel: capture.providerModel,
@@ -465,11 +488,11 @@ impl UsageStatisticsStore {
             functionType: capture.functionType,
             source: capture.source,
             chatId: capture.chatId,
-            inputTokens: capture.inputTokens.max(0),
-            outputTokens: capture.outputTokens.max(0),
-            cachedInputTokens: capture.cachedInputTokens.max(0),
-            cacheWriteTokens: capture.cacheWriteTokens.max(0),
-            reasoningTokens: capture.reasoningTokens.max(0),
+            inputTokens,
+            outputTokens,
+            cachedInputTokens,
+            cacheWriteTokens,
+            reasoningTokens,
             waitDurationMs: capture.waitDurationMs.max(0),
             outputDurationMs: capture.outputDurationMs.max(0),
             totalDurationMs: capture.totalDurationMs.max(0),
@@ -513,7 +536,7 @@ fn insertOrReplaceRequestRecord(
                 cachedInputTokens, cacheWriteTokens, reasoningTokens,
                 waitDurationMs, outputDurationMs, totalDurationMs, status,
                 originNodeId, providerId, keyId, keyFingerprint,
-                estimatedCost, currency, stream
+                estimatedCost, currency, stream, reportedUsage
             )
             VALUES (
                 ?1, ?2, ?3, ?4, ?5,
@@ -521,7 +544,7 @@ fn insertOrReplaceRequestRecord(
                 ?11, ?12, ?13,
                 ?14, ?15, ?16, ?17,
                 ?18, ?19, ?20, ?21,
-                ?22, ?23, ?24
+                ?22, ?23, ?24, ?25
             )
             "#,
             sqliteParams![
@@ -549,15 +572,16 @@ fn insertOrReplaceRequestRecord(
                 record.estimatedCost,
                 record.currency.clone(),
                 if record.stream { 1i64 } else { 0i64 },
+                record.reportedUsage.as_ref().map(serde_json::to_string).transpose()
+                    .map_err(|error| SqliteStoreError::Message(error.to_string()))?,
             ],
         )?;
-        if includeLedger && (record.status == UsageRequestStatus::COMPLETED
-            || record.inputTokens > 0 || record.outputTokens > 0) {
+        if let Some(usage) = record.reportedUsage.as_ref().filter(|usage| includeLedger && usage.has_known_fields()) {
             transaction.execute(
-                "INSERT INTO token_usage_records (occurredAtMs, configId, provider, model, requestCount, uncachedInputTokens, cachedInputTokens, cacheWriteTokens, totalInputTokens, outputTokens) VALUES (?1, '', ?2, ?3, 1, ?4, ?5, ?6, ?7, ?8)",
-                sqliteParams![record.createdAtMs, record.provider.clone(), record.modelName.clone(),
-                    (record.inputTokens - record.cachedInputTokens).max(0), record.cachedInputTokens,
-                    record.cacheWriteTokens, record.inputTokens, record.outputTokens],
+                "INSERT INTO token_usage_records (occurredAtMs, configId, provider, model, requestCount, uncachedInputTokens, cachedInputTokens, cacheWriteTokens, totalInputTokens, outputTokens) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8, ?9)",
+                sqliteParams![record.createdAtMs, record.providerId.clone(), record.provider.clone(), record.modelName.clone(),
+                    usage.uncachedInputTokens, usage.cachedInputTokens,
+                    usage.billed_cache_write_tokens(), usage.totalInputTokens, usage.billed_output_tokens()],
             )?;
         }
         Ok(())
@@ -682,6 +706,9 @@ fn mapUsageRequestRecord(row: &SqliteRow) -> Result<UsageRequestRecord, SqliteSt
     let statusName: String = row.get("status")?;
     let streamInt: i64 = row.get("stream")?;
     Ok(UsageRequestRecord {
+        reportedUsage: row.get::<_, Option<String>>("reportedUsage")?
+            .map(|json| serde_json::from_str(&json)).transpose()
+            .map_err(|error| SqliteStoreError::Message(error.to_string()))?,
         id: row.get("id")?,
         createdAtMs: row.get("createdAtMs")?,
         providerModel: row.get("providerModel")?,
@@ -860,6 +887,157 @@ mod tests {
     use super::*;
     use crate::sync::SqlChatSyncStore::tests::{openTestStore, DATABASE_MUTEX};
 
+    /// Never converts live estimates into ledger entries and preserves missing server fields as NULL.
+    #[test]
+    fn measured_ledger_keeps_unknown_fields_and_ignores_estimated_counters() {
+        let _guard = DATABASE_MUTEX.lock().unwrap_or_else(|error| error.into_inner());
+        let (_paths, _db, _sync) = openTestStore("usage-reported-only");
+        let store = UsageStatisticsStore::new();
+        let mut capture: UsageRequestCapture = serde_json::from_value(serde_json::json!({
+            "providerModel": "OPENAI:test", "functionType": "CHAT", "source": "CHAT_RESPONSE",
+            "inputTokens": 10000, "cachedInputTokens": 9999, "outputTokens": 500,
+        })).unwrap();
+        let unknown = store.recordProviderModelRequestDetailed(capture.clone()).unwrap();
+        assert!(unknown.reportedUsage.is_none());
+        assert_eq!(unknown.inputTokens, 0);
+        assert!(store.getAllTokenUsageRecords().unwrap().is_empty());
+        capture.reportedUsage = Some(ProviderUsageSnapshot {
+            totalInputTokens: Some(100), outputTokens: Some(0),
+            attemptCount: Some(3), unreportedAttemptCount: Some(2),
+            reasoningIncludedInOutput: true, ..Default::default()
+        });
+        let reported = store.recordProviderModelRequestDetailed(capture).unwrap();
+        assert_eq!(reported.inputTokens, 100);
+        assert_eq!(reported.outputTokens, 0);
+        let records = store.getAllTokenUsageRecords().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].totalInputTokens, Some(100));
+        assert_eq!(records[0].outputTokens, Some(0));
+        assert_eq!(records[0].cachedInputTokens, None);
+        assert_eq!(records[0].uncachedInputTokens, None);
+        let restored = store.getAllRequestRecords().unwrap().into_iter()
+            .find(|record| record.id == reported.id).unwrap();
+        assert_eq!(restored.reportedUsage, reported.reportedUsage);
+    }
+
+    /// Verifies exact chat isolation, stable ordering, nullable scope, and request detail preservation.
+    #[test]
+    fn request_records_by_chat_exclude_other_chats_and_unscoped_requests() {
+        let _guard = DATABASE_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (_paths, db, _sync) = openTestStore("usage-by-chat");
+        let store = UsageStatisticsStore::new();
+        let base: UsageRequestRecord = serde_json::from_value(serde_json::json!({
+            "id": "later", "createdAtMs": 20,
+            "providerModel": "OPENAI:test", "provider": "OPENAI", "modelName": "test",
+            "functionType": "CHAT", "source": "TOOL_RESULT_RESPONSE", "chatId": "chat-1",
+            "inputTokens": 100, "outputTokens": 20, "cachedInputTokens": 40,
+            "cacheWriteTokens": 7, "status": "CANCELLED",
+        }))
+        .unwrap();
+        for (id, timestamp, chat_id) in [
+            ("later", 20, Some("chat-1")),
+            ("earlier-b", 10, Some("chat-1")),
+            ("earlier-a", 10, Some("chat-1")),
+            ("other-chat", 5, Some("chat-10")),
+            ("unscoped", 1, None),
+            ("quoted", 1, Some("chat' OR 1=1 --")),
+        ] {
+            let record = UsageRequestRecord {
+                reportedUsage: None,
+                id: id.into(),
+                createdAtMs: timestamp,
+                chatId: chat_id.map(str::to_string),
+                ..base.clone()
+            };
+            // Synced telemetry is queried even when it has no corresponding local token ledger row.
+            insertOrReplaceRequestRecord(&db, &record, false).unwrap();
+        }
+        let records = store.getRequestRecordsByChat("chat-1").unwrap();
+        assert_eq!(
+            records.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["earlier-a", "earlier-b", "later"]
+        );
+        assert_eq!(records[2], base);
+        assert_eq!(store.getRequestRecordsByChat("chat-10").unwrap().len(), 1);
+        assert_eq!(
+            store.getRequestRecordsByChat("chat' OR 1=1 --").unwrap()[0].id,
+            "quoted"
+        );
+        assert!(store.getRequestRecordsByChat("missing").unwrap().is_empty());
+        assert!(store.getRequestRecordsByChat("").unwrap().is_empty());
+        assert_eq!(store.getAllRequestRecords().unwrap().len(), 6);
+        assert!(store.getAllTokenUsageRecords().unwrap().is_empty());
+        AppDatabase::closeDatabase();
+    }
+
+    /// Keeps requests for the same model joinable to each provider configuration's pricing.
+    #[test]
+    fn live_token_ledger_joins_pricing_by_provider_configuration() {
+        let _guard = DATABASE_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (_paths, db, _sync) = openTestStore("usage-ledger-config-id");
+        let store = UsageStatisticsStore::new();
+        for (provider_id, price) in [("config-a", 1.5), ("config-b'quoted", 3.0)] {
+            store
+                .upsertTokenStatsModel(TokenStatsModel {
+                    configId: provider_id.to_string(),
+                    provider: "OPENAI".to_string(),
+                    model: "shared-model".to_string(),
+                    billingMode: Some("TOKEN".to_string()),
+                    currency: Some("USD".to_string()),
+                    inputPricePerMillion: Some(price),
+                    cachedInputPricePerMillion: None,
+                    cacheWritePricePerMillion: None,
+                    outputPricePerMillion: None,
+                    pricePerRequest: None,
+                })
+                .unwrap();
+            let record = store
+                .recordProviderModelRequest(
+                    provider_id.to_string(),
+                    "OPENAI:shared-model".to_string(),
+                    FunctionType::CHAT,
+                    UsageRequestSource::CHAT_RESPONSE,
+                    None,
+                    120,
+                    30,
+                    40,
+                )
+                .unwrap();
+            assert_eq!(record.providerId, provider_id);
+        }
+        let ledger = store.getAllTokenUsageRecords().unwrap();
+        assert_eq!(ledger.len(), 2);
+        for row in &ledger {
+            assert_eq!(row.requestCount, 1);
+            assert_eq!(row.uncachedInputTokens, Some(80));
+            assert_eq!(row.cachedInputTokens, Some(40));
+            assert_eq!(row.totalInputTokens, Some(120));
+            assert_eq!(row.outputTokens, Some(30));
+        }
+        let joined = db
+            .store()
+            .queryRows(
+                r#"
+                SELECT usage.configId, pricing.inputPricePerMillion
+                FROM token_usage_records AS usage
+                JOIN token_stats_models AS pricing
+                  ON usage.configId = pricing.configId
+                 AND usage.provider = pricing.provider
+                 AND usage.model = pricing.model
+                ORDER BY usage.configId
+                "#,
+                sqliteParams![],
+            )
+            .unwrap();
+        assert_eq!(joined.len(), 2);
+        assert_eq!(joined[0].get::<_, String>("configId").unwrap(), "config-a");
+        assert_eq!(joined[0].get::<_, f64>("inputPricePerMillion").unwrap(), 1.5);
+        assert_eq!(joined[1].get::<_, String>("configId").unwrap(), "config-b'quoted");
+        assert_eq!(joined[1].get::<_, f64>("inputPricePerMillion").unwrap(), 3.0);
+        AppDatabase::closeDatabase();
+    }
+
+    /// Preserves detailed accounting and configuration identity across the local reset boundary.
     #[test]
     fn detailed_usage_record_roundtrips_and_sync_watermark_clears() {
         let _guard = DATABASE_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
@@ -867,6 +1045,13 @@ mod tests {
         let store = UsageStatisticsStore::new();
         let recorded = store
             .recordProviderModelRequestDetailed(UsageRequestCapture {
+                reportedUsage: Some(ProviderUsageSnapshot {
+                    totalInputTokens: Some(1200), uncachedInputTokens: Some(360),
+                    cachedInputTokens: Some(800), cacheWriteTokens: Some(40),
+                    outputTokens: Some(320), reasoningTokens: Some(210),
+                    reasoningIncludedInOutput: true, cacheWriteSeparateBilling: true,
+                    ..Default::default()
+                }),
                 providerModel: "DEEPSEEK:deepseek-reasoner".to_string(),
                 functionType: FunctionType::CHAT,
                 source: UsageRequestSource::CHAT_RESPONSE,
@@ -895,9 +1080,15 @@ mod tests {
         assert_eq!(all[0].outputDurationMs, 2000);
         assert_eq!(all[0].originNodeId, "node-alpha");
         assert!(all[0].stream);
-        assert_eq!(store.getAllTokenUsageRecords().unwrap()[0].cacheWriteTokens, Some(40));
+        let ledger = store.getAllTokenUsageRecords().unwrap();
+        assert_eq!(ledger.len(), 1);
+        assert_eq!(ledger[0].configId, "prov-ds");
+        assert_eq!(ledger[0].provider, "DEEPSEEK");
+        assert_eq!(ledger[0].model, "deepseek-reasoner");
+        assert_eq!(ledger[0].cacheWriteTokens, Some(40));
 
         let peerRecord = UsageRequestRecord {
+            reportedUsage: None,
             id: "peer-record-1".to_string(),
             createdAtMs: recorded.createdAtMs + 10,
             originNodeId: "node-beta".to_string(),
@@ -918,6 +1109,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(store.getAllRequestRecords().unwrap().len(), 2);
+        assert_eq!(store.getAllTokenUsageRecords().unwrap(), ledger);
 
         applySyncedUsageOperation(&SyncOperation {
             opId: "op-reset".to_string(),
@@ -942,6 +1134,7 @@ mod tests {
         assert!(store.getAllRequestRecords().unwrap().is_empty());
         assert!(store.getAllTokenUsageRecords().unwrap().is_empty());
         let newer = UsageRequestRecord {
+            reportedUsage: None,
             id: "after-reset".into(), createdAtMs: peerRecord.createdAtMs + 1,
             ..peerRecord.clone()
         };
