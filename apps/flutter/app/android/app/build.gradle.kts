@@ -232,7 +232,7 @@ android {
                 ndk.abiFilters.addAll(selectedOperitRustTargets.map { it.abi })
             }
             if (name in setOf("debug", "profile")) {
-                val debugAccessibilityPackage = "$resolvedAccessibilityApplicationId.debug"
+                val debugAccessibilityPackage = "${operitApplicationId}.accessibility.debug"
                 manifestPlaceholders["operitAccessibilityPackage"] = debugAccessibilityPackage
                 manifestPlaceholders["operitAccessibilityApplicationId"] = debugAccessibilityPackage
                 buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$debugAccessibilityPackage\"")
