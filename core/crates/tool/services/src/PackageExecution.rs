@@ -85,7 +85,12 @@ impl PackageExecutionManager {
         let executions = self.executions.lock().map_err(|_| "Package executions are poisoned")?;
         if let Some(id) = id {
             let execution = executions.get(id).filter(|execution| &execution.owner == owner)
-                .ok_or("Unknown package execution in this conversation")?;
+                .ok_or_else(|| {
+                    let available = executions.values().filter(|execution| &execution.owner == owner)
+                        .map(|execution| execution.id.as_str()).collect::<Vec<_>>();
+                    format!("Unknown package execution in this conversation: {id}. Available execution IDs: {}. Use package_wait without execution_id to wait for pending results.",
+                        if available.is_empty() { "(none)".to_string() } else { available.join(", ") })
+                })?;
             return Ok(vec![execution.clone()]);
         }
         Ok(executions.values().filter(|execution| &execution.owner == owner)
@@ -252,6 +257,29 @@ mod tests {
         assert!(manager.selectOwned(&foreign, Some("one")).is_err());
     }
 
+    /// Lists exact recoverable IDs without exposing executions from another conversation or owner.
+    #[test]
+    fn unknown_execution_lists_only_conversation_owned_ids() {
+        let manager = PackageExecutionManager::default();
+        execution(&manager, "package_pending", "chat-a");
+        let done = execution(&manager, "package_completed", "chat-a");
+        done.finish(result());
+        done.receipt(true);
+        execution(&manager, "foreign_chat", "chat-b");
+        let foreign = Arc::new(PackageExecution {
+            owner: ExecutionOwner { extensionOwner: "other".into(), ..owner("chat-a") },
+            id: "foreign_owner".into(), toolName: "fixture:slow".into(), completed: manager.completed.clone(),
+            state: Mutex::new(ExecutionState::default()),
+        });
+        manager.executions.lock().unwrap().insert(foreign.id.clone(), foreign);
+        let error = manager.selectOwned(&owner("chat-a"), Some("typo")).err().unwrap();
+        assert!(error.contains("package_completed, package_pending"), "{error}");
+        assert!(error.contains("without execution_id"));
+        assert!(!error.contains("foreign_"));
+        assert!(manager.selectOwned(&owner("empty"), Some("typo")).err().unwrap()
+            .contains("Available execution IDs: (none)"));
+    }
+
     /// Collects completed-but-unread results with running tasks under one shared wait budget.
     #[tokio::test]
     async fn wait_snapshot_collects_unread_completions_without_waiting_for_other_tasks() {
@@ -310,6 +338,8 @@ mod tests {
                 received.push_str(output["value"].as_str().unwrap());
             }
             if page["has_more_output"] != true { break; }
+            assert_eq!(page["execution_id"], "large");
+            assert_eq!(page["hint"], "More output is available. Call package_wait with {\"execution_id\":\"large\",\"timeout_ms\":0} to read the next page without rerunning the tool.");
             assert_eq!(manager.selectOwned(&owner("chat"), None).unwrap().len(), 1);
         }
         assert_eq!(received, original);
@@ -483,7 +513,10 @@ impl PackageExecution {
         };
         let mut value = json!({"execution_id": self.id, "tool_name": self.toolName, "status": status});
         if !output.is_empty() { value["output"] = json!(output); }
-        if hasMore { value["has_more_output"] = json!(true); }
+        if hasMore {
+            value["has_more_output"] = json!(true);
+            value["hint"] = json!(format!("More output is available. Call package_wait with {{\"execution_id\":\"{}\",\"timeout_ms\":0}} to read the next page without rerunning the tool.", self.id));
+        }
         let mut modelValue = value.clone();
         for (value, forModel) in [(&mut value, false), (&mut modelValue, true)] {
             match &state.result {
