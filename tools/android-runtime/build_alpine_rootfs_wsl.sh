@@ -10,7 +10,11 @@ work_dir="$cache_dir/work"
 apk_static_dir="$cache_dir/apk-static"
 
 mirror="https://dl-cdn.alpinelinux.org/alpine"
-branch="v3.23"
+branch="v3.24"
+# Pin the exact minirootfs release instead of taking the newest patch of the
+# branch. The stock build ships 3.24.1, so an unpinned v3.24 would resolve to
+# the current patch and stop matching it. Empty value keeps the auto behaviour.
+alpine_version="${OPERIT_ALPINE_VERSION:-3.24.1}"
 host_arch="x86_64"
 
 packages=(
@@ -98,6 +102,23 @@ install_apk_static() {
 
 minirootfs_metadata() {
     local alpine_arch="$1"
+
+    # A pinned release may no longer be the branch's newest, so read the
+    # checksum published next to the archive instead of latest-releases.yaml.
+    if [ -n "$alpine_version" ]; then
+        local pinned_file="alpine-minirootfs-${alpine_version}-${alpine_arch}.tar.gz"
+        local pinned_sha256
+        pinned_sha256="$(curl -fsSL "$mirror/$branch/releases/$alpine_arch/${pinned_file}.sha256" 2>/dev/null | awk 'NR==1 {print $1}')"
+        if [ -z "$pinned_sha256" ]; then
+            echo "error: cannot resolve sha256 for pinned Alpine ${alpine_version} (${alpine_arch})" >&2
+            return 1
+        fi
+        printf '%s\n' "$branch"
+        printf '%s\n' "$alpine_version"
+        printf '%s\n' "$pinned_file"
+        printf '%s\n' "$pinned_sha256"
+        return 0
+    fi
 
     curl -fsSL "$mirror/$branch/releases/$alpine_arch/latest-releases.yaml" | awk '
         BEGIN { RS = "-\n"; FS = "\n" }
