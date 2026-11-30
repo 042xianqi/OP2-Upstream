@@ -174,6 +174,11 @@ class _KaiyangBadge extends StatefulWidget {
 
 class _KaiyangBadgeState extends State<_KaiyangBadge>
     with SingleTickerProviderStateMixin {
+  /// Brand wordmark shown on the plate.
+  static const String _brand = 'KAIYANG';
+  /// Build flavour line under the wordmark.
+  static const String _tagline = 'CUSTOM BUILD';
+
   /// Laps travelled by the border comet before the hue cycle repeats.
   static const int _lapsPerCycle = 12;
   /// One revolution takes 3.2s, so a full hue cycle lasts 38.4s.
