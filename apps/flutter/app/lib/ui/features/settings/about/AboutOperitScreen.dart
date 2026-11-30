@@ -15,9 +15,9 @@ import '../../../../core/update/AppUpdateModels.dart';
 import '../../update/AppUpdateBadge.dart';
 import '../../update/AppUpdateDialog.dart';
 
-final Uri _projectUri = Uri.parse('https://github.com/AAswordman/Operit2');
+final Uri _projectUri = Uri.parse('https://github.com/042xianqi/OP2-Upstream');
 final Uri _documentationUri = Uri.parse(
-  'https://github.com/AAswordman/Operit2#readme',
+  'https://github.com/042xianqi/OP2-Upstream#readme',
 );
 final Uri _contactUri = Uri.parse('mailto:aaswordsman@foxmail.com');
 
@@ -174,15 +174,10 @@ class _KaiyangBadge extends StatefulWidget {
 
 class _KaiyangBadgeState extends State<_KaiyangBadge>
     with SingleTickerProviderStateMixin {
-  static const String _brand = 'KAIYANG';
-  static const String _tagline = 'CUSTOM BUILD';
-
   /// Laps travelled by the border comet before the hue cycle repeats.
   static const int _lapsPerCycle = 12;
-
   /// One revolution takes 3.2s, so a full hue cycle lasts 38.4s.
   static const Duration _cyclePeriod = Duration(milliseconds: 38400);
-
   late final AnimationController _controller;
 
   @override
@@ -202,111 +197,117 @@ class _KaiyangBadgeState extends State<_KaiyangBadge>
     super.dispose();
   }
 
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final glow = colorScheme.primary.withValues(alpha: isDark ? 0.30 : 0.18);
+    final glow = colorScheme.primary.withValues(alpha: isDark ? 0.28 : 0.16);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: <BoxShadow>[
-          BoxShadow(color: glow, blurRadius: 18, offset: const Offset(0, 6)),
-        ],
-      ),
-      child: Stack(
-        children: <Widget>[
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: <Color>[
-                  Color.alphaBlend(
-                    colorScheme.primary.withValues(alpha: isDark ? 0.20 : 0.10),
-                    colorScheme.surface,
-                  ),
-                  Color.alphaBlend(
-                    colorScheme.tertiary
-                        .withValues(alpha: isDark ? 0.20 : 0.10),
-                    colorScheme.surface,
-                  ),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: colorScheme.primary.withValues(alpha: 0.16),
-              ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(
-                      Icons.auto_awesome,
-                      size: 18,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      _brand,
-                      style: textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 5.0,
-                        color: colorScheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 7),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    _hairline(colorScheme, false),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        _tagline,
-                        style: textTheme.labelSmall?.copyWith(
-                          letterSpacing: 3.0,
-                          fontWeight: FontWeight.w600,
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    _hairline(colorScheme, true),
-                  ],
-                ),
-              ],
-            ),
+    // IntrinsicWidth keeps the plate exactly as wide as its content. Without
+    // it the Stack would take the full row width, which pushed the painted
+    // border away from the visible card and made the badge look off centre.
+    return Center(
+      child: IntrinsicWidth(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: <BoxShadow>[
+              BoxShadow(color: glow, blurRadius: 20, offset: const Offset(0, 6)),
+            ],
           ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: AnimatedBuilder(
-                animation: _controller,
-                builder: (BuildContext context, Widget? child) {
-                  return CustomPaint(
-                    painter: _KaiyangBorderGlowPainter(
-                      laps: _controller.value,
-                      lapCount: _lapsPerCycle,
-                      isDark: isDark,
-                    ),
-                  );
-                },
+          child: Stack(
+            children: <Widget>[
+              _buildPlate(context, colorScheme, isDark),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (BuildContext context, Widget? child) {
+                      return CustomPaint(
+                        painter: _KaiyangBorderGlowPainter(
+                          laps: _controller.value,
+                          lapCount: _lapsPerCycle,
+                          isDark: isDark,
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Visible card behind the glow; sizing comes from this child alone.
+  Widget _buildPlate(BuildContext context, ColorScheme colorScheme, bool isDark) {
+    final textTheme = Theme.of(context).textTheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color.alphaBlend(
+              colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.10),
+              colorScheme.surface,
             ),
+            Color.alphaBlend(
+              colorScheme.tertiary.withValues(alpha: isDark ? 0.22 : 0.10),
+              colorScheme.surface,
+            ),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              Icon(Icons.auto_awesome, size: 18, color: colorScheme.primary),
+              const SizedBox(width: 10),
+              Text(
+                _brand,
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 5.0,
+                  color: colorScheme.primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              _hairline(colorScheme, false),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  _tagline,
+                  style: textTheme.labelSmall?.copyWith(
+                    letterSpacing: 3.0,
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              _hairline(colorScheme, true),
+            ],
           ),
         ],
       ),
     );
   }
 
-  /// Short gradient rule framing the build tagline.
   Widget _hairline(ColorScheme colorScheme, bool reversed) {
     final faded = colorScheme.primary.withValues(alpha: 0.0);
     final solid = colorScheme.primary.withValues(alpha: 0.55);
@@ -352,7 +353,7 @@ class _KaiyangBorderGlowPainter extends CustomPainter {
   static const double _tailHueSpread = 40.0;
 
   /// Share of the perimeter occupied by the comet tail.
-  static const double _tailShare = 0.26;
+  static const double _tailShare = 0.34;
 
   /// Corner radius, matched to the plate decoration.
   static const double _radius = 16.0;
@@ -400,10 +401,10 @@ class _KaiyangBorderGlowPainter extends CustomPainter {
       final Paint segPaint = Paint()
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
-        ..strokeWidth = 1.0 + 2.0 * fade
-        ..color = color.withValues(alpha: 0.95 * fade);
-      if (fade > 0.25) {
-        segPaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
+        ..strokeWidth = 2.0 + 3.2 * fade
+        ..color = color.withValues(alpha: 0.25 + 0.75 * fade);
+      if (fade > 0.12) {
+        segPaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 5.0);
       }
 
       final double raw = head - tailLength + segLength * i;
@@ -566,7 +567,7 @@ class _ProjectLinksSection extends StatelessWidget {
           _AboutActionRow(
             icon: Icons.code_outlined,
             title: l10n.aboutSource,
-            subtitle: 'github.com/AAswordman/Operit2',
+            subtitle: 'github.com/042xianqi/OP2-Upstream',
             onTap: () => _launchExternalUri(context, _projectUri),
           ),
           const Divider(height: 1),
