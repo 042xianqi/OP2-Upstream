@@ -47,6 +47,11 @@ class AboutOperitScreen extends StatelessWidget {
                     _AboutSection(title: l10n.aboutUpdateSection, child: _AboutUpdateAction()),
                     SizedBox(height: 12),
                   ],
+                  const _AboutSection(
+                    title: 'KAIYANG \u66f4\u65b0\u65e5\u5fd7',
+                    child: _KaiyangChangelog(),
+                  ),
+                  const SizedBox(height: 12),
                   _AboutSection(
                     title: operitAppDisplayName,
                     child: Text(
@@ -558,4 +563,88 @@ Future<void> _showOpenSourceLicenses(BuildContext context) {
       );
     },
   );
+}
+
+/// Version history owned by this fork; never mirrors upstream release notes.
+class _KaiyangChangelog extends StatelessWidget {
+  const _KaiyangChangelog();
+
+  /// Newest first. Keep one entry per shipped KAIYANG build.
+  static const List<({String version, String date, List<String> items})> _entries =
+      <({String version, String date, List<String> items})>[
+    (
+      version: '2.0.0-yang0.0.1',
+      date: '2026-11-30',
+      items: <String>[
+        '\u5408\u5165\u4e0a\u6e38 26 \u6761\u63d0\u4ea4\uff08\u5de5\u4f5c\u533a\u8bbe\u5907\u754c\u9762 + \u6301\u7eed\u89c6\u9891\u6d41\uff09',
+        '\u65b0\u589e KAIYANG \u54c1\u724c\u6807\u8bc6\u4e0e\u5173\u4e8e\u9875\u91cd\u65b0\u8bbe\u8ba1',
+        'OTA \u66f4\u65b0\u6307\u5411\u81ea\u5df1\u7684\u4ed3\u5e93\uff0c\u4e0d\u518d\u63a5\u6536\u5b98\u65b9\u66f4\u65b0',
+        '\u4fee\u590d\u5de5\u5177\u53c2\u6570\u9762\u677f\u663e\u793a HTML \u5b9e\u4f53\uff08quot / apos\uff09\u7684\u95ee\u9898',
+        '\u7248\u672c\u540e\u7f00\u6539\u4e3a yang0.0.x\uff0c\u4e0e\u5b98\u65b9\u7248\u672c\u533a\u5206',
+      ],
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        for (final entry in _entries) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  entry.version,
+                  style: textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: colorScheme.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                entry.date,
+                style: textTheme.labelSmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final item in entry.items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Container(
+                      width: 4,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: colorScheme.primary.withValues(alpha: 0.7),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(item, style: textTheme.bodySmall),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }
