@@ -1665,7 +1665,7 @@ impl ChatServiceCore {
             promptFunctionType: PromptFunctionType::CHAT,
         };
         let summaryToast = self.messageProcessingDelegate.toastEventFlow.clone();
-        let summaryMessage = match AIMessageManager::summarizeMemory(
+        let summarySelection = match AIMessageManager::summarizeMemory(
             &mut enhancedAiService,
             messagesToSummarize,
             false,
@@ -1694,7 +1694,7 @@ impl ChatServiceCore {
         let summaryMessage = summarySelection.message;
         let summaryBeforeTimestamp = summarySelection
             .insert_before_timestamp
-            .unwrap_or(beforeTimestamp);
+            .or(beforeTimestamp);
 
         if self.chatHistoryDelegate.addSummaryMessage(
             summaryMessage,

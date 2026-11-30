@@ -1195,7 +1195,7 @@ impl MessageCoordinationDelegate {
         let summary = summarySelection.message;
         let summaryBeforeTimestamp = summarySelection
             .insert_before_timestamp
-            .unwrap_or(beforeTimestamp);
+            .or(beforeTimestamp);
         if request.requireCurrentChat
             && self.chatHistoryDelegate.currentChatIdFlow.value().as_ref() != Some(&request.chatId)
         {

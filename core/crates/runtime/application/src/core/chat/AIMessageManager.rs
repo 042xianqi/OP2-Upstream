@@ -645,7 +645,7 @@ impl AIMessageManager {
         // Cleaning and condensing belong only to the display review appended after generation.
         let conversationToSummarize = Self::getMemoryFromMessages(messages, configuration)?;
         let mut conversationReviewEntries = Vec::<(String, String)>::new();
-        for message in &messagesToSummarize {
+        for message in messagesToSummarize {
             let cleanedContent = cleanSummarySourceMessage(message);
             if !cleanedContent.trim().is_empty() {
                 let displayContent = if message.sender == "ai" {
