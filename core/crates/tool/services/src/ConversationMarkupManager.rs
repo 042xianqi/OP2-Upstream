@@ -158,7 +158,7 @@ impl ConversationMarkupManager {
             if !resultXml.starts_with("<") {
                 return resultXml.to_string();
             }
-            let nameEnd = match resultXml.find(|c: char| c.is_whitespace() || c == ">") {
+            let nameEnd = match resultXml.find(|c: char| c.is_whitespace() || c == '>') {
                 Some(index) => index,
                 None => return resultXml.to_string(),
             };
