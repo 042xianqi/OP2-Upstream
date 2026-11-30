@@ -880,7 +880,13 @@ fn selectLatestReleaseInfo(
         if release.draft {
             continue;
         }
-        let expectedAssetName = target.assetNameForVersion(&release.tag_name)?;
+        // A repository can hold unrelated releases (runtime sources, tooling
+        // bundles). Their tags are not semver, so a failing parse only means
+        // "this release is not an app update" and must skip, not abort the
+        // whole lookup: aborting would make the update check fail outright.
+        let Ok(expectedAssetName) = target.assetNameForVersion(&release.tag_name) else {
+            continue;
+        };
         let hasPackage = release
             .assets
             .iter()
@@ -892,8 +898,14 @@ fn selectLatestReleaseInfo(
         if !hasPackage && !hasManifest {
             continue;
         };
-        let parsed = parseVersion(&release.tag_name)?;
-        validateReleaseChannelMarker(&release, &parsed)?;
+        let Ok(parsed) = parseVersion(&release.tag_name) else {
+            continue;
+        };
+        // Misconfigured channel markers are also per-release: skip that release
+        // instead of discarding every other release in the list.
+        if validateReleaseChannelMarker(&release, &parsed).is_err() {
+            continue;
+        }
         if !channelAccepts(channel, channelForReleaseVersion(&parsed)) {
             continue;
         }
