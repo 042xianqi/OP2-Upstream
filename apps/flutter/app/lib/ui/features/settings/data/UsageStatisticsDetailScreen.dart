@@ -475,35 +475,11 @@ class _UsageStatisticsDetailScreenState
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    _UsageStatisticsHeaderBar(
-                      activeSection: _activeSection,
-                      onSectionChanged: (section) =>
-                          setState(() => _activeSection = section),
-                      dateLabel: _dateRangeLabel(l10n),
-                      onDateRangePressed: _selectDateRange,
-                      sourceLabel: viewData.sourceSummaryLabel(l10n),
-                      deviceScopeLabel: _deviceScopeLabel(
-                        l10n,
-                        devicesById,
-                        localDeviceId,
-                      ),
-                      spaceDevices: spaceDevices,
-                      localDeviceId: localDeviceId,
-                      onDeviceScopeSelected: (nodeId) =>
-                          setState(() => _selectedNodeId = nodeId),
-                      exportEnabled:
-                          _activeSection == _DashboardSection.analytics &&
-                          viewData.filteredRecords.isNotEmpty,
-                      onExportSelected: (csv) => _exportUsageData(
-                        viewData.filteredRecords,
-                        data.pricing,
-                        asCsv: csv,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
+                    Text('${snapshot.error}', textAlign: TextAlign.center),
+                    const SizedBox(height: 12),
                     FilledButton.icon(
                       onPressed: _reload,
-                      icon: const Icon(Icons.refresh, size: 16),
+                      icon: const Icon(Icons.refresh),
                       label: Text(l10n.refresh),
                     ),
                   ],
@@ -511,7 +487,7 @@ class _UsageStatisticsDetailScreenState
               ),
             );
           }
-
+          // Declarations the dashboard body reads must precede their use.
           final data = snapshot.data!;
           final spaceDevices =
               data.deviceSpace?.topology.devices ??
@@ -520,7 +496,6 @@ class _UsageStatisticsDetailScreenState
           final devicesById = <String, core_proxy.RuntimeDeviceSpaceDevice>{
             for (final d in spaceDevices) d.deviceId: d,
           };
-
           final now = DateTime.now();
           final dateRange = _effectiveDateRange(now);
           final viewData = _UsageStatisticsViewData.compute(
@@ -531,7 +506,6 @@ class _UsageStatisticsDetailScreenState
             localDeviceId: localDeviceId,
             now: now,
           );
-
           return LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 720;
@@ -541,13 +515,14 @@ class _UsageStatisticsDetailScreenState
               final availableWidth =
                   math.min(_dashboardMaxWidth, constraints.maxWidth) -
                   hPadding * 2;
-
               return Align(
                 alignment: Alignment.topCenter,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: _dashboardMaxWidth),
+                  constraints:
+                      const BoxConstraints(maxWidth: _dashboardMaxWidth),
                   child: ListView(
-                    padding: EdgeInsets.fromLTRB(hPadding, 6, hPadding, 20),
+                    padding:
+                        EdgeInsets.fromLTRB(hPadding, 6, hPadding, 20),
                     children: <Widget>[
                       _UsageStatisticsHeaderBar(
                         activeSection: _activeSection,
@@ -582,10 +557,12 @@ class _UsageStatisticsDetailScreenState
                         duration: const Duration(milliseconds: 220),
                         switchInCurve: Curves.easeOutCubic,
                         switchOutCurve: Curves.easeInCubic,
-                        child: _activeSection == _DashboardSection.analytics
+                        child:
+                            _activeSection == _DashboardSection.analytics
                             ? Column(
                                 key: const ValueKey('usage-section-analytics'),
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                crossAxisAlignment:
+                                    CrossAxisAlignment.stretch,
                                 children: _buildAnalyticsWidgets(
                                   context,
                                   l10n,
