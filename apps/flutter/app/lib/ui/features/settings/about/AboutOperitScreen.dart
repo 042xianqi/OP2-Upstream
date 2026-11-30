@@ -1,6 +1,7 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'dart:ui' as ui;
 import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -163,12 +164,43 @@ class _AboutHeaderState extends State<_AboutHeader> {
 }
 
 /// Renders the KAIYANG build signature beneath the version line.
-class _KaiyangBadge extends StatelessWidget {
+class _KaiyangBadge extends StatefulWidget {
   /// Creates the fork attribution plate shown under the version line.
   const _KaiyangBadge();
 
+  @override
+  State<_KaiyangBadge> createState() => _KaiyangBadgeState();
+}
+
+class _KaiyangBadgeState extends State<_KaiyangBadge>
+    with SingleTickerProviderStateMixin {
   static const String _brand = 'KAIYANG';
   static const String _tagline = 'CUSTOM BUILD';
+
+  /// Laps travelled by the border comet before the hue cycle repeats.
+  static const int _lapsPerCycle = 12;
+
+  /// One revolution takes 3.2s, so a full hue cycle lasts 38.4s.
+  static const Duration _cyclePeriod = Duration(milliseconds: 38400);
+
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController.unbounded(vsync: this)
+      ..repeat(
+        min: 0.0,
+        max: _lapsPerCycle.toDouble(),
+        period: _cyclePeriod,
+      );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -177,65 +209,97 @@ class _KaiyangBadge extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final glow = colorScheme.primary.withValues(alpha: isDark ? 0.30 : 0.18);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+    return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            Color.alphaBlend(
-              colorScheme.primary.withValues(alpha: isDark ? 0.20 : 0.10),
-              colorScheme.surface,
-            ),
-            Color.alphaBlend(
-              colorScheme.tertiary.withValues(alpha: isDark ? 0.20 : 0.10),
-              colorScheme.surface,
-            ),
-          ],
-        ),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colorScheme.primary.withValues(alpha: 0.28)),
         boxShadow: <BoxShadow>[
           BoxShadow(color: glow, blurRadius: 18, offset: const Offset(0, 6)),
         ],
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      child: Stack(
         children: <Widget>[
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Icon(Icons.auto_awesome, size: 18, color: colorScheme.primary),
-              const SizedBox(width: 10),
-              Text(
-                _brand,
-                style: textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 5.0,
-                  color: colorScheme.primary,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 7),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              _hairline(colorScheme, false),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(
-                  _tagline,
-                  style: textTheme.labelSmall?.copyWith(
-                    letterSpacing: 3.0,
-                    fontWeight: FontWeight.w600,
-                    color: colorScheme.onSurfaceVariant,
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[
+                  Color.alphaBlend(
+                    colorScheme.primary.withValues(alpha: isDark ? 0.20 : 0.10),
+                    colorScheme.surface,
                   ),
-                ),
+                  Color.alphaBlend(
+                    colorScheme.tertiary
+                        .withValues(alpha: isDark ? 0.20 : 0.10),
+                    colorScheme.surface,
+                  ),
+                ],
               ),
-              _hairline(colorScheme, true),
-            ],
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: colorScheme.primary.withValues(alpha: 0.16),
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      Icons.auto_awesome,
+                      size: 18,
+                      color: colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      _brand,
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 5.0,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    _hairline(colorScheme, false),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        _tagline,
+                        style: textTheme.labelSmall?.copyWith(
+                          letterSpacing: 3.0,
+                          fontWeight: FontWeight.w600,
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    _hairline(colorScheme, true),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _controller,
+                builder: (BuildContext context, Widget? child) {
+                  return CustomPaint(
+                    painter: _KaiyangBorderGlowPainter(
+                      laps: _controller.value,
+                      lapCount: _lapsPerCycle,
+                      isDark: isDark,
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ],
       ),
@@ -255,6 +319,176 @@ class _KaiyangBadge extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Paints a comet that laps the plate border.
+///
+/// Every revolution advances the base hue by 360/lapCount degrees, so it cycles
+/// through the whole colour wheel; the tail also carries its own gradient, so
+/// the colour keeps drifting part way round a single lap. Segments are wrapped
+/// around the seam at the path origin instead of being clipped, which keeps the
+/// comet intact while it crosses the starting point.
+class _KaiyangBorderGlowPainter extends CustomPainter {
+  const _KaiyangBorderGlowPainter({
+    required this.laps,
+    required this.lapCount,
+    required this.isDark,
+  });
+
+  /// Continuous revolution counter; the fractional part is the lap position.
+  final double laps;
+
+  /// Revolutions needed to traverse the whole hue circle.
+  final int lapCount;
+
+  /// Whether the surrounding surface is dark, used for the guide ring tint.
+  final bool isDark;
+
+  /// Number of segments the comet tail is split into.
+  static const int _tailSteps = 32;
+
+  /// Hue travel across the tail, in degrees.
+  static const double _tailHueSpread = 40.0;
+
+  /// Share of the perimeter occupied by the comet tail.
+  static const double _tailShare = 0.26;
+
+  /// Corner radius, matched to the plate decoration.
+  static const double _radius = 16.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) {
+      return;
+    }
+    final rrect = RRect.fromRectAndRadius(
+      (Offset.zero & size).deflate(0.75),
+      const Radius.circular(_radius),
+    );
+    final path = Path()..addRRect(rrect);
+    final metrics = path.computeMetrics();
+    if (metrics.isEmpty) {
+      return;
+    }
+    final metric = metrics.first;
+    final double total = metric.length;
+    if (total <= 0) {
+      return;
+    }
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..color = (isDark ? Colors.white : Colors.black).withValues(alpha: 0.05),
+    );
+
+    final double huePerLap = lapCount <= 0 ? 0.0 : 360.0 / lapCount;
+    final double baseHue = (laps * huePerLap) % 360.0;
+    final double head = (laps % 1.0) * total;
+    final double tailLength = total * _tailShare;
+    final double segLength = tailLength / _tailSteps;
+
+    for (int i = 0; i < _tailSteps; i++) {
+      final double t = i / (_tailSteps - 1);
+      final double fade = t * t;
+      final double hue = (baseHue + t * _tailHueSpread) % 360.0;
+      final Color color = HSVColor.fromAHSV(1.0, hue, 0.82, 1.0).toColor();
+
+      final Paint segPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 1.0 + 2.0 * fade
+        ..color = color.withValues(alpha: 0.95 * fade);
+      if (fade > 0.25) {
+        segPaint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0);
+      }
+
+      final double raw = head - tailLength + segLength * i;
+      _drawWrapped(canvas, metric, total, raw, raw + segLength * 1.6, segPaint);
+    }
+
+    final tip = metric.getTangentForOffset(head.clamp(0.0, total));
+    if (tip != null) {
+      final Color headColor = HSVColor.fromAHSV(
+        1.0,
+        baseHue,
+        0.50,
+        1.0,
+      ).toColor();
+      canvas.drawCircle(
+        tip.position,
+        3.6,
+        Paint()
+          ..color = headColor.withValues(alpha: 0.70)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.5),
+      );
+      canvas.drawCircle(
+        tip.position,
+        1.4,
+        Paint()..color = Colors.white.withValues(alpha: 0.92),
+      );
+    }
+  }
+
+  /// Draws one comet segment, splitting it across the seam at the path origin
+  /// so the tail never gets clipped while rounding the start corner.
+  void _drawWrapped(
+    Canvas canvas,
+    ui.PathMetric metric,
+    double total,
+    double from,
+    double to,
+    Paint paint,
+  ) {
+    double a = from;
+    double b = to;
+    if (b - a >= total) {
+      b = a + total;
+    }
+    if (a < 0) {
+      _drawPiece(canvas, metric, b, a + total, paint);
+      _drawPiece(canvas, metric, 0, total, paint, limitEnd: b);
+      return;
+    }
+    if (b > total) {
+      _drawPiece(canvas, metric, a, total, paint);
+      _drawPiece(canvas, metric, 0, b - total, paint);
+      return;
+    }
+    _drawPiece(canvas, metric, a, b, paint);
+  }
+
+  /// Strokes a straight approximation between two clamped arc offsets.
+  void _drawPiece(
+    Canvas canvas,
+    ui.PathMetric metric,
+    double from,
+    double to,
+    Paint paint, {
+    double? limitEnd,
+  }) {
+    final double a = from.clamp(0.0, metric.length);
+    final double bRaw = to.clamp(0.0, metric.length);
+    final double b = limitEnd == null ? bRaw : bRaw.clamp(0.0, limitEnd);
+    if (b - a <= 0.05) {
+      return;
+    }
+    final start = metric.getTangentForOffset(a);
+    final end = metric.getTangentForOffset(b);
+    if (start == null || end == null) {
+      return;
+    }
+    canvas.drawLine(start.position, end.position, paint);
+  }
+
+  @override
+  bool shouldRepaint(_KaiyangBorderGlowPainter oldDelegate) {
+    return oldDelegate.laps != laps ||
+        oldDelegate.lapCount != lapCount ||
+        oldDelegate.isDark != isDark;
   }
 }
 
