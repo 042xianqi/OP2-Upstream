@@ -1714,12 +1714,13 @@ class _MetricCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (badgeText != null && badgeText!.trim().isNotEmpty) ...[
+              if (badgeText != null && badgeText!.trim().isNotEmpty) ...<Widget>[
                 const SizedBox(width: 4),
                 BentoDeltaBadge(
                   label: badgeText!,
                   color: badgeColor ?? accent,
                 ),
+              ],
               ],
             ),
           const SizedBox(height: 6),
