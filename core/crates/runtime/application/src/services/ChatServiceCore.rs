@@ -1677,21 +1677,28 @@ impl ChatServiceCore {
             std::sync::Arc::new(move |error| {
                 summaryToast.set_value(Some(format!("上下文压缩：{error}")));
             }),
+            true,
         )
         .await
         .map_err(|error| error.to_string())
-        .and_then(|summary| summary.ok_or_else(|| "No valid conversation summary was generated".to_string()))
+        .and_then(|summary| {
+            summary.ok_or_else(|| "No valid conversation summary was generated".to_string())
+        })
         {
-            Ok(summaryMessage) => summaryMessage,
+            Ok(summarySelection) => summarySelection,
             Err(error) => {
                 AppLogger::e("ChatSummary", &format!("Summary insertion failed for {currentChatId}: {error}"));
                 return self.summaryInsertionFailed(Some(currentChatId), error);
             }
         };
+        let summaryMessage = summarySelection.message;
+        let summaryBeforeTimestamp = summarySelection
+            .insert_before_timestamp
+            .unwrap_or(beforeTimestamp);
 
         if self.chatHistoryDelegate.addSummaryMessage(
             summaryMessage,
-            beforeTimestamp,
+            summaryBeforeTimestamp,
             afterTimestamp,
             Some(currentChatId.clone()),
         ).is_none() {

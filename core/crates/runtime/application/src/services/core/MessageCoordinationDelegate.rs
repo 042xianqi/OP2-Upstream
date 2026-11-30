@@ -1185,13 +1185,17 @@ impl MessageCoordinationDelegate {
             workspaceFolders: self.chatHistoryDelegate.workspaceFolderPathsForChat(&chat),
             promptFunctionType: request.promptFunctionType.clone(),
         };
-        let summary =
+        let summarySelection =
             AIMessageManager::summarizeMemory(
-                enhancedAiService, messages, request.autoContinue, request.chatId.clone(), &request.configuration, summaryOptions, progress, request.trigger, onNonFatalError,
+                enhancedAiService, messages, request.autoContinue, request.chatId.clone(), &request.configuration, summaryOptions, progress, request.trigger, onNonFatalError, true,
             )
                 .await
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| "No valid conversation summary was generated".to_string())?;
+        let summary = summarySelection.message;
+        let summaryBeforeTimestamp = summarySelection
+            .insert_before_timestamp
+            .unwrap_or(beforeTimestamp);
         if request.requireCurrentChat
             && self.chatHistoryDelegate.currentChatIdFlow.value().as_ref() != Some(&request.chatId)
         {
@@ -1199,7 +1203,7 @@ impl MessageCoordinationDelegate {
         }
         self.chatHistoryDelegate.addSummaryMessage(
             summary,
-            beforeTimestamp,
+            summaryBeforeTimestamp,
             afterTimestamp,
             Some(request.chatId.clone()),
         );
