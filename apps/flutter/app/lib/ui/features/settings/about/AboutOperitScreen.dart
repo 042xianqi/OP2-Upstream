@@ -596,6 +596,18 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.0.3',
+      date: '2026-12-01',
+      items: <String>[
+        '\u5408\u5165\u4e0a\u6e38 40 \u6761\u63d0\u4ea4\uff08156 \u4e2a\u6587\u4ef6\uff09',
+        '\u4e0a\u6e38\u589e\u52a0\u63d2\u4ef6 provider \u914d\u989d\u7a97\u53e3\u3001\u5305 logo \u4e0e\u7b7e\u5230\u94a9\u5b50',
+        '\u4e0a\u6e38\u65b0\u589e provider \u8d26\u53f7\u6c60\u4e0e\u7edf\u4e00\u7684\u6a21\u578b\u76ee\u5f55 / ToolPkg \u8bbe\u7f6e',
+        '\u7f51\u5173\u63a7\u5236\u7aef\u6309\u8eab\u4efd\u9694\u79bb\u5e76\u6821\u9a8c\u5ba2\u6237\u7aef\u8eab\u4efd',
+        '\u684c\u9762\u7aef\u4e0e\u7ed1\u5b9a CLI \u5171\u4eab Core \u8fd0\u884c\u65f6\uff0c\u4fee\u590d macOS \u6253\u5305\u4e0e Apple \u89c6\u9891\u89e3\u7801',
+        '\u4fdd\u7559\u672c\u5730\u4fee\u590d\uff1a\u68c0\u67e5\u66f4\u65b0\u9047\u5230\u975e\u8bed\u4e49\u5316 Release \u6807\u7b7e\u65f6\u8df3\u8fc7\u800c\u4e0d\u4e2d\u65ad',
+      ],
+    ),
+    (
       version: '2.0.0-yang0.0.2',
       date: '2026-11-30',
       items: <String>[

@@ -17,7 +17,6 @@ from common import (
     run,
 )
 
-
 # Parses command-line options for the Linux Flutter build.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build the Operit2 Linux Flutter app.")

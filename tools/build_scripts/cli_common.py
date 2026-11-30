@@ -151,8 +151,8 @@ Uninstall:
   uninstall.bat
 
 Command after install:
-  operit
   operit2
+  operit
 """,
     )
 
@@ -197,8 +197,8 @@ Uninstall:
   ./uninstall.sh
 
 Command after install:
-  operit
   operit2
+  operit
 """,
     )
 

@@ -19,7 +19,6 @@ from common import (
     run,
 )
 
-
 # Installs only the current CMake payload into a fresh tree before packaging it.
 def package_windows_app(installer_path: Path) -> None:
     work = (RELEASE_DIR / "work").resolve()

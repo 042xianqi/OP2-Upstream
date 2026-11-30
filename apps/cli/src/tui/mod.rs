@@ -116,10 +116,10 @@ pub(crate) async fn run_tui_command(args: &[String]) -> Result<(), String> {
         gateway_args.push(nodeId.clone());
     }
     crate::gateway::ensure_started(&gateway_args).await?;
-    let Some(client) = crate::gateway::GatewayCoreLinkClient::attach().await else {
+    let Some(client) = crate::gateway::attach_gateway_client().await else {
         return Err("gateway did not become ready; run 'operit2 gateway status'".to_string());
     };
-    let gateway_pid = crate::gateway::GatewayCoreLinkClient::attached_owner_pid()
+    let gateway_pid = crate::gateway::attached_gateway_owner_pid()
         .await
         .map(|pid| pid.to_string())
         .unwrap_or_else(|| "?".to_string());
@@ -296,9 +296,13 @@ pub(crate) fn mark_startup_install_prompt_declined() -> Result<(), String> {
     fs::write(path, b"declined\n").map_err(|error| error.to_string())
 }
 
+/// Checks independent CLI releases only for the standalone CLI distribution.
 async fn build_startup_update_prompt(
     current_version_override: Option<&str>,
 ) -> Result<Option<StartupUpdatePrompt>, String> {
+    if crate::desktop_app_root().is_some() {
+        return Ok(None);
+    }
     let target = crate::cli::host_ops::cli_update_target()?;
     let current_version = current_version_override.unwrap_or(env!("CARGO_PKG_VERSION"));
     let status = match GithubReleaseUtil::checkForFullUpdate(current_version, target).await {
