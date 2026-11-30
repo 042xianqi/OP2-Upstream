@@ -15,9 +15,11 @@ const TOOL_USAGE_GUIDELINES_EN: &str = r#"When calling a tool, the user will see
 
 To use a tool, use this format in your response:
 
-<tool name="tool_name">
+<tool name="tool_name" call_id="c1">
 <param name="parameter_name">parameter_value</param>
 </tool>
+
+Assign every tool call in one response a unique call_id (c1, c2, c3, ...). Each result comes back carrying the same call_id; never reuse a call_id across responses.
 
 When outputting XML (e.g., <tool>), insert a newline before it and ensure the opening tag starts at the beginning of a line.
 
@@ -27,9 +29,11 @@ const TOOL_USAGE_GUIDELINES_CN: &str = r#"调用工具时，用户会看到你�
 
 使用工具时，请使用以下格式：
 
-<tool name="tool_name">
+<tool name="tool_name" call_id="c1">
 <param name="parameter_name">parameter_value</param>
 </tool>
+
+在同一次响应中，为每个工具调用分配唯一的 call_id（c1、c2、c3……）。每个结果返回时都会携带相同的 call_id；不要跨响应复用 call_id。
 
 输出XML（如 <tool>）时，必须在XML前换行，并确保起始标签位于行首。
 

@@ -122,14 +122,55 @@ impl ConversationMarkupManager {
         markup
     }
 
-    /// Bounds each result independently while preserving every result slot in invocation order.
-    pub fn buildToolResultMessage(results: &[ToolResult]) -> String {
-        results
-            .iter()
-            .map(Self::formatToolResultForMessage)
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
+        /// Bounds each result independently while preserving every result slot in invocation order.
+        pub fn buildToolResultMessage(results: &[ToolResult]) -> String {
+            Self::buildToolResultMessageWithCallIds(results, None)
+        }
+
+        /// Same as `buildToolResultMessage`, plus an optional per-result call id so the
+        /// provider can pair concurrent same-named calls exactly. Results whose call id
+        /// is absent keep the original shape.
+        pub fn buildToolResultMessageWithCallIds(
+            results: &[ToolResult],
+            callIds: Option<&[Option<String>]>,
+        ) -> String {
+            results
+                .iter()
+                .enumerate()
+                .map(|(index, result)| {
+                    let formatted = Self::formatToolResultForMessage(result);
+                    let callId = callIds
+                        .and_then(|ids| ids.get(index))
+                        .and_then(|value| value.as_deref())
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    match callId {
+                        None => formatted,
+                        Some(id) => Self::injectCallIdAttribute(&formatted, id),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        /// Adds a `call_id` attribute to the outermost result element.
+        fn injectCallIdAttribute(resultXml: &str, callId: &str) -> String {
+            if !resultXml.starts_with("<") {
+                return resultXml.to_string();
+            }
+            let nameEnd = match resultXml.find(|c: char| c.is_whitespace() || c == ">") {
+                Some(index) => index,
+                None => return resultXml.to_string(),
+            };
+            let mut out = String::with_capacity(resultXml.len() + callId.len() + 12);
+            out.push_str(&resultXml[..nameEnd]);
+            out.push_str(" call_id=");
+            out.push_str("\"");
+            out.push_str(callId);
+            out.push_str("\"");
+            out.push_str(&resultXml[nameEnd..]);
+            out
+        }
 
     /// Creates the error message for an unavailable tool.
     pub fn createToolNotAvailableError(toolName: &str, details: Option<&str>) -> String {
