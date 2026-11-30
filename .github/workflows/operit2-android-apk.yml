@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       applicationId:
-        description: "Android applicationId override. Set app.operit.yang to install next to the stock app."
+        description: "Android applicationId. Defaults to the fork id app.operit.yang so builds install next to the stock app."
         required: false
-        default: "app.operit"
+        default: "app.operit.yang"
         type: string
 
 permissions:
@@ -367,7 +367,7 @@ jobs:
           python3 tools/build_scripts/build_flutter_android.py \
             --build-name "$build_name" \
             --build-number "$build_number" \
-            --application-id "${{ inputs.applicationId || 'app.operit' }}" \
+            --application-id "${{ inputs.applicationId || 'app.operit.yang' }}" \
             --enforce-lockfile
       # actions/cache saves only when the job succeeds, so a failure after the V8
       # source build (Java version, Gradle, packaging) discarded roughly two

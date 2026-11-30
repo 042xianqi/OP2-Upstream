@@ -148,7 +148,7 @@ val operitExternalRuntime = operitRuntime == "module"
 // signature conflict and no shared data). Namespace and Java class names are
 // deliberately left untouched: they define the smali/Binder contract, not the
 // install identity.
-val operitApplicationId = providers.gradleProperty("operitApplicationId").getOrElse("app.operit")
+val operitApplicationId = providers.gradleProperty("operitApplicationId").getOrElse("app.operit.yang")
 val operitModuleAndroid = layout.projectDirectory.dir("../../../../android-module/android")
 
 android {
