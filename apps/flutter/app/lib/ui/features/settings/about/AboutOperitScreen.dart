@@ -596,6 +596,17 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.0.2',
+      date: '2026-11-30',
+      items: <String>[
+        '\u5408\u5165\u4e0a\u6e38 2060\uff088 \u6761\u63d0\u4ea4\uff09',
+        '\u7ec8\u7aef\u53d1\u884c\u7248\u7ba1\u7406\uff1a\u53ef\u5b89\u88c5/\u5207\u6362\u591a\u5957 Linux \u53d1\u884c\u7248',
+        '\u65e0\u9700 Shizuku \u5373\u53ef\u542f\u52a8\u63d0\u6743\u7ec8\u7aef\uff0c\u5e76\u4fee\u590d\u5d4c\u5165\u5f0f shell \u6362\u884c\u7b26',
+        'V8 \u6539\u7528\u4f9d\u8d56 release \u7684\u9a8c\u8bc1\u8fc7\u9884\u7f16\u8bd1\u4ea7\u7269\uff0c\u6784\u5efa\u66f4\u5feb',
+        '\u54c1\u724c\u724c\u53bb\u6389\u6d41\u5149\u52a8\u753b\uff0c\u6539\u4e3a\u9759\u6001\u6e10\u53d8\u8fb9\u6846\uff0c\u73af\u4e0b\u65b9\u7a7a\u767d\u4e00\u5e76\u6d88\u9664',
+      ],
+    ),
+    (
       version: '2.0.0-yang0.0.1',
       date: '2026-11-30',
       items: <String>[
