@@ -1722,7 +1722,6 @@ class _MetricCard extends StatelessWidget {
                 ),
               ],
             ),
-          ],
           const SizedBox(height: 6),
           SizedBox(
             width: double.infinity,
