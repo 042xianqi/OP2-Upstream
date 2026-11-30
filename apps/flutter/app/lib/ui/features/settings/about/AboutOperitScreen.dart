@@ -140,13 +140,115 @@ class _AboutHeaderState extends State<_AboutHeader> {
                 style: style?.copyWith(color: colorScheme.onSurfaceVariant),
               );
             }
-            return Text(
-              l10n.aboutVersion(snapshot.requireData),
-              style: style?.copyWith(color: colorScheme.onSurfaceVariant),
+            return Column(
+              children: <Widget>[
+                Text(
+                  l10n.aboutVersion(snapshot.requireData),
+                  style: style?.copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+                const _KaiyangBadge(),
+              ],
             );
           },
         ),
       ],
+    );
+  }
+}
+
+/// Renders the KAIYANG build signature beneath the version line.
+class _KaiyangBadge extends StatelessWidget {
+  /// Creates the fork attribution plate shown under the version line.
+  const _KaiyangBadge();
+
+  static const String _brand = 'KAIYANG';
+  static const String _tagline = 'CUSTOM BUILD';
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final glow = colorScheme.primary.withValues(alpha: isDark ? 0.30 : 0.18);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[
+            Color.alphaBlend(
+              colorScheme.primary.withValues(alpha: isDark ? 0.20 : 0.10),
+              colorScheme.surface,
+            ),
+            Color.alphaBlend(
+              colorScheme.tertiary.withValues(alpha: isDark ? 0.20 : 0.10),
+              colorScheme.surface,
+            ),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colorScheme.primary.withValues(alpha: 0.28)),
+        boxShadow: <BoxShadow>[
+          BoxShadow(color: glow, blurRadius: 18, offset: const Offset(0, 6)),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.auto_awesome, size: 18, color: colorScheme.primary),
+              const SizedBox(width: 10),
+              Text(
+                _brand,
+                style: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 5.0,
+                  color: colorScheme.primary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              _hairline(colorScheme, false),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  _tagline,
+                  style: textTheme.labelSmall?.copyWith(
+                    letterSpacing: 3.0,
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              _hairline(colorScheme, true),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Short gradient rule framing the build tagline.
+  Widget _hairline(ColorScheme colorScheme, bool reversed) {
+    final faded = colorScheme.primary.withValues(alpha: 0.0);
+    final solid = colorScheme.primary.withValues(alpha: 0.55);
+    return Container(
+      width: 26,
+      height: 1,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: reversed ? <Color>[solid, faded] : <Color>[faded, solid],
+        ),
+      ),
     );
   }
 }

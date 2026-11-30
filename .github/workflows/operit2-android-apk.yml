@@ -125,6 +125,10 @@ jobs:
       RUSTFLAGS: -Awarnings
       RUST_TOOLCHAIN_VERSION: 1.95.0
       FVM_VERSION: 4.3.0
+      # OTA: point app update checks at this fork's own releases.
+      OPERIT_RELEASE_OWNER: 042xianqi
+      OPERIT_RELEASE_REPO: OP2-Upstream
+      OPERIT_PATCH_REPO: OP2-Upstream
 
     steps:
       - name: Checkout

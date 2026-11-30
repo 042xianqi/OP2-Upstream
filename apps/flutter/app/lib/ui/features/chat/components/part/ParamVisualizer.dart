@@ -124,7 +124,7 @@ String _unescapeXml(String input) {
   return result
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>')
-      .replaceAll('&amp;', '&')
       .replaceAll('&quot;', '"')
-      .replaceAll('&apos;', "'");
+      .replaceAll('&apos;', "'")
+      .replaceAll('&amp;', '&');
 }
