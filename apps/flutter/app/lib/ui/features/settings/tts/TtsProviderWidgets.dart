@@ -459,3 +459,95 @@ class _TtsMetaIcon extends StatelessWidget {
     );
   }
 }
+
+/// Offers a zero-configuration voice that speaks offline right away.
+///
+/// The platform engine needs no key and no network, so a single tap turns a
+/// silent install into a speaking one. It stays visible afterwards so a user can
+/// add a second voice without hunting through the provider form.
+class _TtsQuickInstallCard extends StatelessWidget {
+  const _TtsQuickInstallCard({
+    required this.hasAnyConfig,
+    required this.onInstall,
+  });
+
+  /// Whether at least one voice already exists, which only softens the copy.
+  final bool hasAnyConfig;
+
+  /// Creates and selects the built-in offline voice.
+  final VoidCallback onInstall;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              Color.alphaBlend(
+                colorScheme.primary.withValues(alpha: isDark ? 0.18 : 0.08),
+                colorScheme.surface,
+              ),
+              Color.alphaBlend(
+                colorScheme.tertiary.withValues(alpha: isDark ? 0.18 : 0.08),
+                colorScheme.surface,
+              ),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: colorScheme.primary.withValues(alpha: 0.22),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.bolt_rounded,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    hasAnyConfig ? '再加一个开箱语音' : '一键开箱语音',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '使用系统内置语音引擎，离线可用，不需要 API Key，也不需要填任何表单。点一下即可朗读。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(
+                onPressed: onInstall,
+                icon: const Icon(Icons.download_done_rounded, size: 18),
+                label: Text(hasAnyConfig ? '安装开箱语音' : '立即安装并启用'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

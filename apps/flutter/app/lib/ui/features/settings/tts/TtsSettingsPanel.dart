@@ -169,6 +169,66 @@ class _TtsProviderSectionState extends State<TtsProviderSection> {
     }
   }
 
+  /// Creates a ready-to-speak offline voice on the spot.
+  ///
+  /// Uses the built-in platform engine, so it needs no API key, no network and
+  /// no manual provider form. Existing voice configs are left untouched.
+  Future<void> _installQuickVoice(
+    List<core_proxy.TtsProviderCatalogEntry> providerCatalogEntries,
+  ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    final entry = providerCatalogEntries.firstWhere(
+      (item) => item.providerTypeId.toUpperCase() == 'SYSTEM_TTS',
+      orElse: () => providerCatalogEntries.first,
+    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final config = core_proxy.CoreOperitModelTtsConfigTtsConfig(
+      id: '',
+      name: 'KAIYANG 开箱语音',
+      providerType: entry.providerTypeId,
+      endpoint: entry.defaultEndpoint,
+      apiKey: '',
+      model: entry.defaultModel,
+      voice: '',
+      responseFormat: entry.defaultResponseFormat,
+      speed: 1.0,
+      httpMethod: entry.defaultHttpMethod,
+      requestBody: entry.defaultRequestBody,
+      contentType: entry.defaultContentType,
+      headers: entry.defaultHeaders,
+      responsePipeline: entry.defaultResponsePipeline,
+      createdAt: now,
+      updatedAt: now,
+    );
+    try {
+      final manager = widget.clients.preferencesTtsConfigManager;
+      final before = (await manager.getAllTtsConfigs())
+          .map((item) => item.id)
+          .toSet();
+      await manager.createTtsConfig(config: config);
+      final after = await manager.getAllTtsConfigs();
+      String? createdId;
+      for (final item in after) {
+        if (!before.contains(item.id)) {
+          createdId = item.id;
+          break;
+        }
+      }
+      if (createdId != null && createdId.isNotEmpty) {
+        await _setCurrentTtsConfigId(createdId);
+      }
+      _reload();
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.speechTtsProviders)),
+      );
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(l10n.speechLoadConfigFailed(error.toString()))),
+      );
+    }
+  }
+
   Future<void> _createProviderConfig(
     List<core_proxy.TtsProviderCatalogEntry> providerCatalogEntries,
   ) async {
@@ -461,6 +521,10 @@ class _TtsProviderSectionState extends State<TtsProviderSection> {
             onPressed: () => _createProviderConfig(data.providerCatalogEntries),
           ),
           children: <Widget>[
+            _TtsQuickInstallCard(
+              hasAnyConfig: groups.isNotEmpty,
+              onInstall: () => _installQuickVoice(data.providerCatalogEntries),
+            ),
             _TtsProviderManager(
               groups: groups,
               currentConfigId: currentConfigId,
