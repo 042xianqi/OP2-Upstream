@@ -575,6 +575,7 @@ class _UsageStatisticsDetailScreenState
                         ),
                         onRefresh: _reload,
                         onReset: _resetting ? null : _resetStatistics,
+                        compactTabs: compact,
                       ),
                       const SizedBox(height: _dashboardSectionSpacing),
                       AnimatedSwitcher(
@@ -592,7 +593,6 @@ class _UsageStatisticsDetailScreenState
                                   viewData,
                                   devicesById,
                                   dateRange,
-                                  compact: compact,
                                   wide: constraints.maxWidth >= 900,
                                   availableWidth: availableWidth,
                                 ),
@@ -767,14 +767,20 @@ class _UsageStatisticsDetailScreenState
     ];
 
     const spacing = 10.0;
+    final _kpiColumnCount = wide
+        ? 4
+        : availableWidth >= 620
+        ? 2
+        : 1;
 
     return <Widget>[
-      for (var start = 0; start < kpiCards.length; start += columnCount) ...[
+      // Wide dashboards fit four KPI cards per row; medium two; narrow one.
+      for (var start = 0; start < kpiCards.length; start += _kpiColumnCount) ...[
         IntrinsicHeight(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (var offset = 0; offset < columnCount; offset++) ...[
+              for (var offset = 0; offset < _kpiColumnCount; offset++) ...[
                 if (offset > 0) const SizedBox(width: _dashboardSectionSpacing),
                 Expanded(child: kpiCards[start + offset]),
               ],
@@ -1256,6 +1262,7 @@ class _UsageStatisticsHeaderBar extends StatelessWidget {
     required this.onExportSelected,
     required this.onRefresh,
     required this.onReset,
+    this.compactTabs = false,
   });
 
   final _DashboardSection activeSection;
@@ -1271,6 +1278,7 @@ class _UsageStatisticsHeaderBar extends StatelessWidget {
   final ValueChanged<bool> onExportSelected;
   final VoidCallback onRefresh;
   final VoidCallback? onReset;
+  final bool compactTabs;
 
   /// Arranges report tabs and wrapping filters for the available width.
   @override
@@ -1727,7 +1735,6 @@ class _MetricCard extends StatelessWidget {
                     color: colorScheme.onSurfaceVariant,
                     fontWeight: FontWeight.w600,
                   ),
-                  child: Icon(icon, size: 15, color: accent),
                 ),
               ),
               if (badgeText != null && badgeText!.trim().isNotEmpty) ...[
