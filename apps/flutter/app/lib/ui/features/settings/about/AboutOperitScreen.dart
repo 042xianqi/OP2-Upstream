@@ -596,6 +596,16 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.1.1',
+      date: '2026-12-02',
+      items: <String>[
+        '\u5408\u5e76\u5b98\u65b9\u4e3b\u7ebf 6cb3333e5\uff1aPR605 \u591a\u8eab\u4efd\u9694\u79bb\u5df2\u7531\u5b98\u65b9\u6b63\u5f0f\u5408\u5165',
+        '\u65b0\u589e Root \u7ec8\u7aef\u5b58\u50a8\u52a9\u624b\u3001\u8bbe\u5907\u7a7a\u95f4\u56fe\u4e0e\u81ea\u52a8\u8fde\u63a5\u62d3\u6251',
+        '\u7ec8\u7aef rootfs \u53ef\u5728\u914d\u7f6e\u91cc\u6307\u5b9a\u7edd\u5bf9\u8def\u5f84\uff0c\u4e0d\u518d\u88ab\u91cd\u89e3\u538b\u6e05\u6389',
+        '\u4fdd\u7559 app.operit* \u5305\u540d\u6821\u9a8c\u4e0e operitApplicationId \u53c2\u6570\u5316',
+      ],
+    ),
+    (
       version: '2.0.0-yang0.1.0',
       date: '2026-12-02',
       items: <String>[

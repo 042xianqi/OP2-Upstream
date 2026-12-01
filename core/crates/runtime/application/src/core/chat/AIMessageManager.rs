@@ -1,4 +1,3 @@
-use operit_providers::chat::llmprovider::AIService::TokenCounts;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
@@ -14,7 +13,6 @@ use operit_model::ChatMessageTimestampAllocator::ChatMessageTimestampAllocator;
 use operit_model::MessagePart::{MessagePart, MessagePartKind};
 use operit_model::MessagePartCodec::MessagePartCodec;
 use operit_model::PromptFunctionType::PromptFunctionType;
-use operit_providers::chat::hooks::SummaryHookRegistry::{SummaryHookContext, SummaryHookRegistry};
 use operit_model::PromptTurn::{PromptTurn, PromptTurnKind};
 use operit_providers::chat::enhance::InputProcessor::{InputProcessor, ProcessUserInputRequest};
 use operit_providers::chat::llmprovider::AIService::{AiServiceError, SharedAiResponseStream};
@@ -38,15 +36,6 @@ use operit_util::MediaPoolManager::MediaPoolManager;
 
 const DEFAULT_CHAT_KEY: &str = "__DEFAULT_CHAT__";
 const MESSAGE_PROCESS_TIMING_TAG: &str = "MessageProcessTiming";
-
-
-/// A generated summary plus the timestamp it should be inserted before, when a
-/// selection-boundary hook kept a verbatim tail out of the summarized range.
-#[derive(Clone, Debug)]
-pub struct SummarySelection {
-    pub message: ChatMessage,
-    pub insert_before_timestamp: Option<i64>,
-}
 /// Bounds the appended review independently of the model-generated summary.
 const MAX_CONVERSATION_REVIEW_ENTRIES: usize = 100;
 const CONVERSATION_REVIEW_HEAD_ENTRIES: usize = 30;
@@ -414,16 +403,6 @@ impl AIMessageManager {
                 workspace_path: request.workspacePath.clone(),
                 max_tokens: request.maxTokens,
                 token_usage_threshold: request.tokenUsageThreshold,
-                last_assistant_usage: request
-                    .chatHistory
-                    .iter()
-                    .rev()
-                    .find(|message| message.sender == "ai")
-                    .map(|message| TokenCounts {
-                        input: message.inputTokens,
-                        cached_input: message.cachedInputTokens,
-                        output: message.outputTokens,
-                    }),
             },
         )
         .await;
@@ -591,8 +570,7 @@ impl AIMessageManager {
         progress: Option<operit_providers::chat::enhance::ConversationService::SummaryProgressCallback>,
         trigger: Option<operit_providers::chat::enhance::ConversationService::SummaryTriggerContext>,
         onNonFatalError: Arc<dyn Fn(String) + Send + Sync>,
-        allowSelectionHook: bool,
-    ) -> Result<Option<SummarySelection>, operit_providers::chat::llmprovider::AIService::AiServiceError>
+    ) -> Result<Option<ChatMessage>, operit_providers::chat::llmprovider::AIService::AiServiceError>
     {
         let lastSummaryIndex = messages
             .iter()
@@ -623,63 +601,11 @@ impl AIMessageManager {
             return Ok(None);
         }
 
-        // A selection-boundary hook may keep a verbatim tail out of the summarized
-        // range, so recent turns survive compaction exactly as written.
-        let allowedToPickBoundary = allowSelectionHook;
-        let mut keptTailCount = 0usize;
-        if allowedToPickBoundary {
-            let candidateTurns = messagesToSummarize
-                .iter()
-                .map(|message| {
-                    let kind = if message.sender == "user" {
-                        PromptTurnKind::USER
-                    } else {
-                        PromptTurnKind::ASSISTANT
-                    };
-                    PromptTurn::new(kind, message.displayText())
-                })
-                .collect::<Vec<_>>();
-            let mut boundaryMetadata = HashMap::new();
-            boundaryMetadata.insert(
-                "candidateCount".to_string(),
-                serde_json::json!(messagesToSummarize.len()),
-            );
-            let boundaryContext = SummaryHookRegistry::dispatchSummaryGenerateHooks(SummaryHookContext {
-                stage: "before_select_summary_boundary".to_string(),
-                chat_id: Some(chatId.clone()),
-                use_english: None,
-                previous_summary: previousSummary.clone(),
-                chat_history: candidateTurns,
-                prepared_history: Vec::new(),
-                system_prompt: None,
-                summary_prompt: None,
-                summary_result: None,
-                model_parameters: Vec::new(),
-                metadata: boundaryMetadata,
-            })
-            .await
-            .map_err(operit_providers::chat::llmprovider::AIService::AiServiceError::RequestFailed)?;
-            keptTailCount = boundaryContext
-                .metadata
-                .get("keptTailCount")
-                .and_then(serde_json::Value::as_i64)
-                .unwrap_or(0)
-                .clamp(0, messagesToSummarize.len() as i64) as usize;
-        }
-        let splitIndex = messagesToSummarize.len() - keptTailCount;
-        let insertBeforeTimestamp = messagesToSummarize[splitIndex..]
-            .first()
-            .map(|message| message.timestamp);
-        let messagesToSummarize = &messagesToSummarize[..splitIndex];
-        if messagesToSummarize.is_empty() {
-            return Ok(None);
-        }
-
         // The model receives the ordinary structured history, including the previous checkpoint.
         // Cleaning and condensing belong only to the display review appended after generation.
         let conversationToSummarize = Self::getMemoryFromMessages(messages, configuration)?;
         let mut conversationReviewEntries = Vec::<(String, String)>::new();
-        for message in messagesToSummarize {
+        for message in &messagesToSummarize {
             let cleanedContent = cleanSummarySourceMessage(message);
             if !cleanedContent.trim().is_empty() {
                 let displayContent = if message.sender == "ai" {
@@ -711,9 +637,7 @@ impl AIMessageManager {
             summaryWithQuotes.trim_end().to_string()
         };
 
-        Ok(Some(SummarySelection {
-            insert_before_timestamp: insertBeforeTimestamp,
-            message: ChatMessage {
+        Ok(Some(ChatMessage {
             sender: "summary".to_string(),
             parts: vec![operit_model::MessagePart::MessagePart::markdown(
                 "part-0".to_string(),
@@ -729,7 +653,6 @@ impl AIMessageManager {
             sentAt: startTime,
             completedAt: endTime,
             ..ChatMessage::new("summary".to_string())
-            },
         }))
     }
 
