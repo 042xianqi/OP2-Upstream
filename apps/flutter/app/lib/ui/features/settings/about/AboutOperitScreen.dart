@@ -596,6 +596,15 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.0.6',
+      date: '2026-12-01',
+      items: <String>[
+        '\u8ddf\u968f\u4e0a\u6e38\u5206\u652f\u7b56\u7565\uff1aAlpine rootfs \u4e0d\u518d\u9489\u5c0f\u7248\u672c\uff0c\u81ea\u52a8\u8ddf\u968f\u5206\u652f\u6700\u65b0\u8865\u4e01',
+        '\u5408\u5e76\u4e0a\u6e38 cb044f70\uff1a\u5de5\u4f5c\u533a\u8bbe\u7f6e\u540c\u6b65\u3001Windows \u89c6\u9891\u8282\u594f\u4f18\u5316\u3001Android UI \u91c7\u96c6\u7c7b\u578b\u4fee\u6b63',
+        '\u4fdd\u7559 app.operit* \u5305\u540d\u524d\u7f00\u6821\u9a8c\uff0cShizuku \u5728 app.operit.yang \u4e0b\u7ee7\u7eed\u53ef\u7528',
+      ],
+    ),
+    (
       version: '2.0.0-yang0.0.5',
       date: '2026-12-01',
       items: <String>[
