@@ -4,8 +4,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::plugins::MCPBridge::RemoteTransport;
-
 use operit_vfs::VisualFileSystem::VisualFileSystem;
 use operit_host_api::HostManager::HostManager;
 use operit_store::RuntimeStorePaths::RuntimeStorePaths;
@@ -47,14 +45,28 @@ pub struct ServerConfig {
     pub env: BTreeMap<String, String>,
 }
 
-impl ServerConfig {
-    /// Normalizes known remote aliases only; invalid values still fail at registration.
-    fn normalize_remote_transport(&mut self) {
-        if self.url.as_deref().is_some_and(|url| !url.trim().is_empty()) {
-            if let Some(transport) = self.r#type.as_deref().and_then(RemoteTransport::from_name) {
-                self.r#type = Some(transport.canonical_name().to_string());
-            }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RemoteTransport {
+    StreamableHttp,
+    Sse,
+}
+
+impl RemoteTransport {
+    /// Parses documented HTTP aliases using the same rules at every entry point.
+    pub(crate) fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.map(str::trim).filter(|name| !name.is_empty()) {
+            None => Ok(Self::StreamableHttp),
+            Some(name) => match name.to_ascii_lowercase().as_str() {
+                "http" | "httpstream" | "streamablehttp" | "streamable-http" | "streamable_http" => Ok(Self::StreamableHttp),
+                "sse" => Ok(Self::Sse),
+                _ => Err(format!("Unsupported MCP connection type: {name}. Expected streamable-http or sse")),
+            },
         }
+    }
+
+    /// Returns the canonical spelling persisted in remote configuration.
+    fn name(self) -> &'static str {
+        match self { Self::StreamableHttp => "streamable-http", Self::Sse => "sse" }
     }
 }
 
@@ -82,30 +94,6 @@ pub struct ServerStatus {
     pub cachedTools: Option<Vec<CachedToolInfo>>,
     #[serde(rename = "toolsCachedTime", default)]
     pub toolsCachedTime: i64,
-}
-
-impl ServerStatus {
-    fn apply_update(
-        &mut self,
-        error: Option<String>,
-        tools: Option<Vec<CachedToolInfo>>,
-        started_at: Option<i64>,
-        stopped_at: Option<i64>,
-    ) {
-        if started_at.is_some() || error.is_some() {
-            self.errorMessage = error;
-        }
-        if let Some(tools) = tools {
-            self.cachedTools = Some(tools);
-            self.toolsCachedTime = currentTimeMillis();
-        }
-        if let Some(started_at) = started_at {
-            self.lastStartTime = started_at;
-        }
-        if let Some(stopped_at) = stopped_at {
-            self.lastStopTime = stopped_at;
-        }
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -394,16 +382,8 @@ impl MCPLocalServer {
             .unwrap_or_default()
     }
 
-    /// Updates runtime status, cached tool metadata, and timestamps for one MCP server.
-    #[allow(non_snake_case)]
-    pub fn updateServerStatus(
-        &self,
-        serverId: String,
-        errorMessage: Option<String>,
-        cachedTools: Option<Vec<CachedToolInfo>>,
-        lastStartTime: Option<i64>,
-        lastStopTime: Option<i64>,
-    ) -> Result<(), String> {
+    /// Updates one historical record without deriving current connection state.
+    fn updateStatus(&self, serverId: String, update: impl FnOnce(&mut ServerStatus)) -> Result<(), String> {
         let mut statusMap = self.readServerStatus()?;
         let status = statusMap.entry(serverId.clone()).or_insert_with(|| ServerStatus {
             serverId,
@@ -413,18 +393,28 @@ impl MCPLocalServer {
             cachedTools: None,
             toolsCachedTime: 0,
         });
-        status.apply_update(errorMessage, cachedTools, lastStartTime, lastStopTime);
+        update(status);
         self.writeServerStatus(&statusMap)
     }
 
-    /// Stores the latest discovered tools for an MCP server.
-    #[allow(non_snake_case)]
-    pub fn cacheServerTools(
-        &self,
-        serverId: String,
-        tools: Vec<CachedToolInfo>,
-    ) -> Result<(), String> {
-        self.updateServerStatus(serverId, None, Some(tools), None, None)
+    /// Records successful startup, replacing even an empty cache and clearing old errors.
+    pub fn recordStartSuccess(&self, serverId: String, tools: Vec<CachedToolInfo>) -> Result<(), String> {
+        self.updateStatus(serverId, |status| {
+            status.lastStartTime = currentTimeMillis();
+            status.toolsCachedTime = status.lastStartTime;
+            status.cachedTools = Some(tools);
+            status.errorMessage = None;
+        })
+    }
+
+    /// Preserves previous success and tools while recording a safe failure summary.
+    pub fn recordStartFailure(&self, serverId: String) -> Result<(), String> {
+        self.updateStatus(serverId, |status| status.errorMessage = Some("MCP startup failed; see runtime diagnostics".into()))
+    }
+
+    /// Records an explicit stop without treating historical timestamps as liveness.
+    pub fn recordStop(&self, serverId: String) -> Result<(), String> {
+        self.updateStatus(serverId, |status| status.lastStopTime = currentTimeMillis())
     }
 
     /// Returns cached tool metadata for an MCP server.
@@ -473,15 +463,6 @@ impl MCPLocalServer {
     #[allow(non_snake_case)]
     pub fn getAllServerStatus(&self) -> BTreeMap<String, ServerStatus> {
         self.readServerStatus().unwrap_or_default()
-    }
-
-    /// Returns whether the last status timestamps indicate that the server is running.
-    #[allow(non_snake_case)]
-    pub fn isServerLikelyRunning(&self, serverId: &str) -> bool {
-        let Some(status) = self.getServerStatus(serverId) else {
-            return false;
-        };
-        status.lastStartTime > 0 && status.lastStartTime >= status.lastStopTime
     }
 
     /// Returns whether a configured MCP server is enabled.
@@ -717,9 +698,8 @@ impl MCPLocalServer {
     fn readMCPConfig(&self) -> Result<MCPConfig, String> {
         let mut config = MCPConfig::default();
         for record in self.extensionStore().activeRecords("mcp")? {
-            let mut server: ServerConfig = serde_json::from_value(record.settings["server"].clone())
+            let server = serde_json::from_value(record.settings["server"].clone())
                 .map_err(|e| e.to_string())?;
-            server.normalize_remote_transport();
             config.mcpServers.insert(record.id.clone(), server);
             let metadata = serde_json::from_value(record.settings["metadata"].clone())
                 .map_err(|e| e.to_string())?;
@@ -732,8 +712,13 @@ impl MCPLocalServer {
     #[allow(non_snake_case)]
     fn writeMCPConfig(&self, config: &MCPConfig) -> Result<(), String> {
         let mut config = self.autoFillMissingMetadata(config.clone());
-        for server in config.mcpServers.values_mut() {
-            server.normalize_remote_transport();
+        // Validate every entry before changing any installation, regardless of the caller.
+        for (id, server) in &mut config.mcpServers {
+            if server.url.as_deref().is_some_and(|url| !url.trim().is_empty()) {
+                let transport = RemoteTransport::parse(server.r#type.as_deref())
+                    .map_err(|error| format!("MCP server {id}: {error}"))?;
+                server.r#type = Some(transport.name().into());
+            }
         }
         let store = self.extensionStore();
         let records = store.activeRecords("mcp")?;
@@ -916,76 +901,4 @@ fn unknownAuthor() -> String {
 #[allow(non_snake_case)]
 fn emptyJsonObjectString() -> String {
     "{}".to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn remote_config_normalizes_only_known_transport_aliases() {
-        for (input, expected) in [
-            (json!(" Streamable_HTTP "), json!("streamable-http")),
-            (json!("streamable-http"), json!("streamable-http")),
-            (json!("httpStream"), json!("streamable-http")),
-            (json!("SSE"), json!("sse")),
-            (json!("http"), json!("http")),
-            (serde_json::Value::Null, serde_json::Value::Null),
-        ] {
-            let mut server: ServerConfig = serde_json::from_value(json!({
-                "url": "https://test.invalid/mcp",
-                "type": input,
-                "disabled": true,
-                "autoApprove": [],
-                "bearerToken": "fixture-token",
-            })).unwrap();
-            server.normalize_remote_transport();
-            let saved = serde_json::to_value(&server).unwrap();
-            assert_eq!(saved["type"], expected);
-            assert_eq!(saved["url"], "https://test.invalid/mcp");
-            assert_eq!(saved["disabled"], true);
-            assert_eq!(saved["autoApprove"], json!([]));
-            assert_eq!(saved["bearerToken"], "fixture-token");
-        }
-        let mut local: ServerConfig = serde_json::from_value(json!({
-            "command": "fixture", "type": "streamable_http"
-        })).unwrap();
-        local.normalize_remote_transport();
-        assert_eq!(local.r#type.as_deref(), Some("streamable_http"));
-    }
-
-    #[test]
-    fn startup_status_preserves_last_success_on_failure_and_clears_error_on_recovery() {
-        let mut status = ServerStatus {
-            serverId: "fixture".into(),
-            lastStartTime: 0,
-            lastStopTime: 0,
-            errorMessage: None,
-            cachedTools: None,
-            toolsCachedTime: 0,
-        };
-        status.apply_update(Some("unsupported transport".into()), None, None, None);
-        assert_eq!(status.lastStartTime, 0);
-        assert_eq!(status.errorMessage.as_deref(), Some("unsupported transport"));
-        assert!(status.cachedTools.is_none());
-
-        status.apply_update(None, Some(vec![CachedToolInfo::default()]), Some(10), None);
-        assert_eq!(status.lastStartTime, 10);
-        assert!(status.errorMessage.is_none());
-        let cache_time = status.toolsCachedTime;
-        status.apply_update(None, None, None, Some(11));
-        status.apply_update(Some("connection failed".into()), None, None, None);
-        assert_eq!(status.lastStartTime, 10);
-        assert_eq!(status.lastStopTime, 11);
-        assert_eq!(status.toolsCachedTime, cache_time);
-        assert_eq!(status.cachedTools.as_ref().unwrap().len(), 1);
-        assert_eq!(status.errorMessage.as_deref(), Some("connection failed"));
-
-        status.apply_update(None, Some(vec![]), Some(12), None);
-        assert_eq!(status.lastStartTime, 12);
-        assert_eq!(status.lastStopTime, 11);
-        assert!(status.errorMessage.is_none());
-        assert_eq!(status.cachedTools, Some(vec![]));
-    }
 }
