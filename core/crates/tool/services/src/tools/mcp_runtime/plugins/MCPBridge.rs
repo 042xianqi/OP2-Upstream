@@ -74,7 +74,7 @@ impl StartupDeadline {
 #[derive(Clone, Debug, Default)]
 pub struct MCPBridge;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ServiceInfo {
     pub name: String,
     pub active: bool,

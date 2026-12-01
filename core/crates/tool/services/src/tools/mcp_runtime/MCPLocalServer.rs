@@ -14,6 +14,7 @@ use operit_store::RuntimeStorePaths::RuntimeStorePaths;
 pub struct MCPLocalServer {
     storePaths: RuntimeStorePaths,
     filesystem: Arc<VisualFileSystem>,
+    storageHost: Arc<dyn operit_host_api::RuntimeStorageHost>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,14 +131,24 @@ impl MCPLocalServer {
         Self::new(
             RuntimeStorePaths::default(),
             Arc::new(context.vfs().expect("MCPLocalServer requires VFS")),
+            context
+                .runtimeStorageHost
+                .clone()
+                .expect("MCPLocalServer requires the runtime storage host"),
         )
     }
 
-    /// Creates an MCP local server with explicit storage-path mapping and file host access.
-    pub fn new(storePaths: RuntimeStorePaths, filesystem: Arc<VisualFileSystem>) -> Self {
+    /// Creates an MCP local server with explicit storage-path mapping, file host access, and
+    /// the runtime storage host that owns the extension records it reads.
+    pub fn new(
+        storePaths: RuntimeStorePaths,
+        filesystem: Arc<VisualFileSystem>,
+        storageHost: Arc<dyn operit_host_api::RuntimeStorageHost>,
+    ) -> Self {
         let server = Self {
             storePaths,
             filesystem,
+            storageHost,
         };
         let _ = server.ensureMcpPluginsDirectory();
         let _ = server.loadAllConfigurations();
@@ -145,6 +156,11 @@ impl MCPLocalServer {
     }
 
     #[allow(non_snake_case)]
+    /// Opens the MCP extension store through this server's own runtime storage host.
+    fn extensionStore(&self) -> ExtensionStore {
+        ExtensionStore::new(self.storageHost.clone())
+    }
+
     /// Reloads MCP server and plugin configuration from the runtime store.
     pub fn reloadConfigurations(&self) -> Result<(), String> {
         self.loadAllConfigurations()
@@ -700,7 +716,7 @@ impl MCPLocalServer {
     #[allow(non_snake_case)]
     fn readMCPConfig(&self) -> Result<MCPConfig, String> {
         let mut config = MCPConfig::default();
-        for record in ExtensionStore::default().activeRecords("mcp")? {
+        for record in self.extensionStore().activeRecords("mcp")? {
             let mut server: ServerConfig = serde_json::from_value(record.settings["server"].clone())
                 .map_err(|e| e.to_string())?;
             server.normalize_remote_transport();
@@ -719,7 +735,7 @@ impl MCPLocalServer {
         for server in config.mcpServers.values_mut() {
             server.normalize_remote_transport();
         }
-        let store = ExtensionStore::default();
+        let store = self.extensionStore();
         let records = store.activeRecords("mcp")?;
         for record in &records {
             if let Some(server) = config.mcpServers.get(&record.id) {
@@ -793,7 +809,7 @@ impl MCPLocalServer {
         self.writeMCPConfig(&merged)?;
         for id in config.mcpServers.keys() {
             if scope == "space" {
-                ExtensionStore::default().moveScope("mcp", id, scope)?;
+                self.extensionStore().moveScope("mcp", id, scope)?;
             }
         }
         self.initializeMissingServerStatus()?;
