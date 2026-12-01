@@ -10,7 +10,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  # Releases are published from this workflow, so the token needs write access.
+  contents: write
 
 jobs:
   build-android-runtime:
@@ -446,3 +447,40 @@ jobs:
           if-no-files-found: warn
           compression-level: 0
           retention-days: 14
+      # The in-app updater matches a release by tag (v<CORE_VERSION>) and by the
+      # exact asset name operit2-app-android-arm64-v8a-<CORE_VERSION>.apk, so the
+      # fork must publish one for every build or full updates can never resolve.
+      - name: Publish GitHub release for the in-app updater
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          mapfile -t apks < <(ls tools/release/dist/operit2-app-android-arm64-v8a-*.apk 2>/dev/null || true)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "No APK was produced, skipping release publication." >&2
+            exit 0
+          fi
+          apk="${apks[0]}"
+          name="$(basename "$apk")"
+          # Version comes from the asset name so tag and file can never disagree.
+          version="${name#operit2-app-android-arm64-v8a-}"
+          version="${version%.apk}"
+          tag="v${version}"
+          case "$version" in
+            *-*) prerelease=--prerelease ;;
+            *)   prerelease= ;;
+          esac
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; uploading/replacing the APK asset."
+            gh release upload "$tag" "$apk" --clobber
+          else
+            echo "Creating release $tag for $name"
+            # shellcheck disable=SC2086
+            gh release create "$tag" "$apk" $prerelease \
+              --title "KAIYANG $version" \
+              --notes "Automated KAIYANG build from ${GITHUB_SHA:0:8}."
+          fi
+          gh release view "$tag" --json tagName,assets \
+            -q '.tagName + " -> " + ([.assets[].name] | join(","))'
+
