@@ -405,7 +405,11 @@ class AppUpdateController extends ChangeNotifier {
     _emit();
     try {
       final result = await _backend.install(packageReceipt!);
-      restartRequired = result.state == AppUpdateInstallState.restartRequired;
+      // A silent privileged install already replaced the package on disk, so it
+      // needs the same restart handoff as an installer that asked for one.
+      restartRequired =
+          result.state == AppUpdateInstallState.restartRequired ||
+          result.state == AppUpdateInstallState.completed;
       installMessage = result.details;
       phase = result.state == AppUpdateInstallState.permissionRequired
           ? AppUpdatePhase.awaitingPermission

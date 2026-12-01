@@ -596,6 +596,15 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.0.5',
+      date: '2026-12-01',
+      items: <String>[
+        '\u66f4\u65b0\u5b89\u88c5\u6539\u4e3a\u9759\u9ed8\u5b8c\u6210\uff1aroot / Shizuku \u901a\u9053\u76f4\u63a5\u88c5\uff0c\u4e0d\u518d\u8df3\u8f6c\u7cfb\u7edf\u5b89\u88c5\u5668',
+        '\u9759\u9ed8\u5b89\u88c5\u540e\u81ea\u52a8\u91cd\u542f\u5e94\u7528\uff0c\u65b0\u7248\u672c\u7acb\u5373\u751f\u6548',
+        '\u300c\u5b89\u88c5\u5f00\u7bb1\u8bed\u97f3\u300d\u6539\u4e3a\u5e42\u7b49\uff1a\u5df2\u6709\u79bb\u7ebf\u8bed\u97f3\u65f6\u76f4\u63a5\u590d\u7528\u5e76\u8bbe\u4e3a\u5f53\u524d\uff0c\u4e0d\u518d\u62a5\u300ctts voice already exists\u300d',
+      ],
+    ),
+    (
       version: '2.0.0-yang0.0.4',
       date: '2026-12-01',
       items: <String>[

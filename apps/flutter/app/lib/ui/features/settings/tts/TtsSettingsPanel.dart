@@ -206,6 +206,22 @@ class _TtsProviderSectionState extends State<TtsProviderSection> {
       final before = (await manager.getAllTtsConfigs())
           .map((item) => item.id)
           .toSet();
+      // Core rejects a duplicate voice with "tts voice already exists". The
+      // button is meant to be idempotent, so reuse the existing offline voice
+      // instead of surfacing an error the user cannot act on.
+      final existing = (await manager.getAllTtsConfigs()).where(
+        (item) =>
+            item.providerType.toUpperCase() ==
+            config.providerType.toUpperCase(),
+      );
+      if (existing.isNotEmpty) {
+        await _setCurrentTtsConfigId(existing.first.id);
+        _reload();
+        messenger.showSnackBar(
+          SnackBar(content: Text(l10n.speechTtsProviders)),
+        );
+        return;
+      }
       await manager.createTtsConfig(config: config);
       final after = await manager.getAllTtsConfigs();
       String? createdId;

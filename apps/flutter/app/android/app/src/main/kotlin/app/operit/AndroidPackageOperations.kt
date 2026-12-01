@@ -66,10 +66,44 @@ internal class AndroidPackageOperations(
                 "请允许 Operit 安装应用，然后返回点击继续安装。安装包已保留，无需重新下载。")
                 .put("installState", "permission_required")
         }
+        // Prefer a silent privileged install so an in-app update finishes without
+        // a system dialog; fall back to the installer only when neither root nor
+        // Shizuku is available.
+        val silent = trySilentInstall(file)
+        if (silent != null) {
+            return silent
+        }
         AndroidFileOpener(context).open(file, null, null)
         return result("install_app", info.packageName, "安装器已打开，请在系统窗口确认安装。")
             .put("installState", "installer_opened")
     }
+
+    /**
+     * Installs through root/Shizuku when the device grants it, returning null so
+     * the caller can fall back to the interactive installer.
+     */
+    private fun trySilentInstall(file: File): JSONObject? {
+        val command = "pm install -r -d " + quoteForShell(file.absolutePath)
+        for (target in listOf(
+            AndroidPrivilegedCommandTarget.RootAuto,
+            AndroidPrivilegedCommandTarget.Shizuku,
+        )) {
+            val outcome = runCatching {
+                AndroidPrivilegedCommandExecutor.execute(context, target, command)
+            }.getOrNull() ?: continue
+            if (outcome.exitCode != 0) continue
+            val output = outcome.stdoutText() + outcome.stderrText()
+            if (!output.contains("Success")) continue
+            val name = pm.getPackageArchiveInfo(file.absolutePath, 0)?.packageName ?: return null
+            return result("install_app", name, "已通过特权通道静默安装完成。")
+                .put("installState", "completed")
+        }
+        return null
+    }
+
+    /** Quotes one path for the privileged shell without trusting its contents. */
+    private fun quoteForShell(path: String): String =
+        "'" + path.replace("'", "'\''") + "'"
 
     /** Reports success only after system confirmation and package removal verification. */
     private fun uninstall(name: String): JSONObject {
