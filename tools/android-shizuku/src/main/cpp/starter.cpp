@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
     // Accept any applicationId derived from the Operit prefix so that rebuilds
     // under a different package (e.g. -PoperitApplicationId=app.operit.yang)
     // keep working. The value is still constrained: it must start with
-    // "app.operit" and use only identifier characters, which prevents the lock
+    // app.operit and use only identifier characters, which prevents the lock
     // path below from being steered by an arbitrary caller-supplied string.
     if (strncmp(manager, "app.operit", 10) != 0) return 64;
     for (const char *c = manager; *c; ++c) {

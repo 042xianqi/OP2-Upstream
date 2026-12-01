@@ -385,8 +385,13 @@ impl ChatUserMessageStarter {
 }
 
 impl ChatServiceCore {
-    /// Creates a chat service core for the selected chat target mode.
-    pub fn new(selectionMode: ChatSelectionMode, filesystem: Arc<VisualFileSystem>) -> Self {
+    /// Creates a chat service core bound to the selected runtime's storage hosts.
+    pub fn new(
+        selectionMode: ChatSelectionMode,
+        filesystem: Arc<VisualFileSystem>,
+        storageHost: Arc<dyn operit_host_api::RuntimeStorageHost>,
+        sqliteHost: Arc<dyn operit_host_api::RuntimeSqliteHost>,
+    ) -> Self {
         let chatInputRuntime = Some(match selectionMode {
             ChatSelectionMode::FOLLOW_GLOBAL => operit_plugin_sdk::js_sdk::chat::ChatRuntime::Main,
             ChatSelectionMode::LOCAL_ONLY => operit_plugin_sdk::js_sdk::chat::ChatRuntime::Floating,
@@ -396,8 +401,8 @@ impl ChatServiceCore {
             chatInputRuntime,
             filesystem,
             Arc::new(PendingChatQueueStore::new()),
-            operit_store::RuntimeStorageHost::defaultRuntimeStorageHost(),
-            operit_store::RuntimeStorageHost::defaultRuntimeSqliteHost(),
+            storageHost,
+            sqliteHost,
         )
     }
 
@@ -1737,7 +1742,7 @@ impl ChatServiceCore {
             promptFunctionType: PromptFunctionType::CHAT,
         };
         let summaryToast = self.messageProcessingDelegate.toastEventFlow.clone();
-        let summarySelection = match AIMessageManager::summarizeMemory(
+        let summaryMessage = match AIMessageManager::summarizeMemory(
             &mut enhancedAiService,
             messagesToSummarize,
             false,
@@ -1749,28 +1754,21 @@ impl ChatServiceCore {
             std::sync::Arc::new(move |error| {
                 summaryToast.set_value(Some(format!("上下文压缩：{error}")));
             }),
-            true,
         )
         .await
         .map_err(|error| error.to_string())
-        .and_then(|summary| {
-            summary.ok_or_else(|| "No valid conversation summary was generated".to_string())
-        })
+        .and_then(|summary| summary.ok_or_else(|| "No valid conversation summary was generated".to_string()))
         {
-            Ok(summarySelection) => summarySelection,
+            Ok(summaryMessage) => summaryMessage,
             Err(error) => {
                 AppLogger::e("ChatSummary", &format!("Summary insertion failed for {currentChatId}: {error}"));
                 return self.summaryInsertionFailed(Some(currentChatId), error);
             }
         };
-        let summaryMessage = summarySelection.message;
-        let summaryBeforeTimestamp = summarySelection
-            .insert_before_timestamp
-            .or(beforeTimestamp);
 
         if self.chatHistoryDelegate.addSummaryMessage(
             summaryMessage,
-            summaryBeforeTimestamp,
+            beforeTimestamp,
             afterTimestamp,
             Some(currentChatId.clone()),
         ).is_none() {
@@ -3938,7 +3936,7 @@ mod chat_deletion_tests {
             database.chatDao().insertChat(chat).unwrap();
         }
         let filesystem = VisualFileSystem::fromStorage(Arc::new(PosixFileSystemHost::new()), host).unwrap();
-        let mut core = ChatServiceCore::new(ChatSelectionMode::FOLLOW_GLOBAL, Arc::new(filesystem));
+        let mut core = ChatServiceCore::new(ChatSelectionMode::FOLLOW_GLOBAL, Arc::new(filesystem), operit_store::RuntimeStorageHost::defaultRuntimeStorageHost(), operit_store::RuntimeStorageHost::defaultRuntimeSqliteHost());
         core.chatHistoryDelegate.openChatHistory("deleted-chat".into(), true).unwrap();
         let deletedFlow = core.chatHistoryDelegate.chatMessageFlowForChat("deleted-chat".into());
         core.chatHistoryDelegate.chatMessageFlowsByChatId.lock().unwrap()["deleted-chat"].set_value(vec![
@@ -4016,7 +4014,7 @@ mod chat_deletion_tests {
         // A local selection follows deletion without changing the main selection.
         database.chatDao().insertChat(ChatEntity::new("local-next".into(), "Local successor".into(), 15)).unwrap();
         core.chatHistoryDelegate.openChatHistory("older-chat".into(), true).unwrap();
-        let mut local = ChatHistoryDelegate::new(ChatSelectionMode::LOCAL_ONLY);
+        let mut local = ChatHistoryDelegate::withManager(ChatSelectionMode::LOCAL_ONLY, operit_store::repository::ChatHistoryManager::ChatHistoryManager::default().unwrap());
         local.openChatHistory("live-chat".into(), false).unwrap();
         assert!(SqlChatSyncStore::default().unwrap().deleteChat("live-chat").unwrap());
         local.clearDeletedChatState("live-chat".into()).unwrap();
@@ -4241,14 +4239,14 @@ mod chat_input_menu_summary_tests {
         setDefaultRuntimeStorageHost(host.clone());
         setDefaultRuntimeSqliteHost(host.clone());
 
-        let models = ModelConfigManager::default();
+        let models = ModelConfigManager::withStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost());
         let providerId = models.createProvider(
             "summary-provider".into(),
             "OPENAI".into(),
             "https://example.invalid/v1".into(),
         ).unwrap();
         models.createProviderModel(&providerId, "summary-model".into()).unwrap();
-        FunctionalConfigManager::default()
+        FunctionalConfigManager::withStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost())
             .setModelForFunction(FunctionType::CHAT, providerId, "summary-model".into())
             .unwrap();
 
@@ -4265,7 +4263,7 @@ mod chat_input_menu_summary_tests {
         database.chatDao().insertChat(stuck).unwrap();
 
         let filesystem = VisualFileSystem::fromStorage(Arc::new(PosixFileSystemHost::new()), host).unwrap();
-        let mut core = ChatServiceCore::new(ChatSelectionMode::FOLLOW_GLOBAL, Arc::new(filesystem));
+        let mut core = ChatServiceCore::new(ChatSelectionMode::FOLLOW_GLOBAL, Arc::new(filesystem), operit_store::RuntimeStorageHost::defaultRuntimeStorageHost(), operit_store::RuntimeStorageHost::defaultRuntimeSqliteHost());
 
         // Cold delegate cache (e.g. after restart): the persisted row is the only source.
         let summary = core.chatInputMenuSummary(Some("summary-stale".into())).await.unwrap();
@@ -4435,7 +4433,7 @@ mod pending_queue_attachment_tests {
         setDefaultRuntimeSqliteHost(host.clone());
         setDefaultHostRuntimeTaskSchedulerHost(Arc::new(QueueTestScheduler::default()));
         let filesystem = VisualFileSystem::fromStorage(Arc::new(PosixFileSystemHost::new()), host).unwrap();
-        ChatServiceCore::new(ChatSelectionMode::FOLLOW_GLOBAL, Arc::new(filesystem))
+        ChatServiceCore::new(ChatSelectionMode::FOLLOW_GLOBAL, Arc::new(filesystem), operit_store::RuntimeStorageHost::defaultRuntimeStorageHost(), operit_store::RuntimeStorageHost::defaultRuntimeSqliteHost())
     }
 
     fn sampleAttachment() -> AttachmentInfo {

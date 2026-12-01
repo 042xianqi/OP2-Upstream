@@ -287,7 +287,7 @@ async fn httpErrorKeepsStatusAndBoundedDiagnosticsWithoutPoisoningSession() {
 }
 
 #[tokio::test]
-async fn streamable_http_alias_connects_and_keeps_negotiated_session() {
+async fn sessionAndNegotiatedVersionSurviveIncrementalHandshake() {
     let mut initialize = ScriptedResponse::response(
         "text/event-stream",
         "data: {\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\"}}\n\n",
@@ -307,36 +307,29 @@ async fn streamable_http_alias_connects_and_keeps_negotiated_session() {
     let mut no_events = ScriptedResponse::response("", "");
     no_events.head.as_mut().unwrap().statusCode = 405;
     let host = ResponseHost::with(vec![initialize, notification, no_events, tools]);
-    let mut context = HostManager::default().withHostRuntimeTaskSchedulerHost(testScheduler());
-    context.httpHost = Some(host.clone());
-    let bridge = MCPBridge::getInstance(&context);
-    let name = uuid::Uuid::new_v4().to_string();
-    let register = |transport: Option<&str>| {
-        bridge.registerRemoteMcpService(
-            name.clone(),
-            "https://test.invalid/mcp".into(),
-            transport.map(str::to_owned),
-            None,
-            Some("fixture-token".into()),
-            BTreeMap::from([("X-Api-Key".into(), "fixture-key".into())]),
-        )
+    let service = RegisteredService {
+        name: "fixture".into(),
+        serviceType: "remote".into(),
+        command: String::new(),
+        args: Vec::new(),
+        cwd: None,
+        endpoint: Some("https://test.invalid/mcp".into()),
+        remoteTransport: Some(RemoteTransport::StreamableHttp),
+        bearerToken: Some("fixture-token".into()),
+        headers: BTreeMap::from([("X-Api-Key".into(), "fixture-key".into())]),
+        description: String::new(),
+        env: BTreeMap::new(),
+        startupGate: Arc::new(tokio::sync::Mutex::new(())),
     };
-    assert_eq!(register(Some("streamable_http"))["success"], true);
-    let response = bridge.spawnMcpService(&context, &name, Some(1000)).await;
-    assert_eq!(response["success"], true, "{response}");
-    assert!(bridge.getServiceInfo(&name).unwrap().ready);
-    assert_eq!(bridge.listTools(&name)["result"]["tools"][0]["name"], "echo");
-
-    // Re-saving an equivalent spelling or the default doesn't cancel a ready session.
-    for transport in [Some("streamable-http"), Some("httpStream"), None] {
-        assert_eq!(register(transport)["success"], true);
-        assert!(bridge.getServiceInfo(&name).unwrap().ready);
-    }
-    let invalid = register(Some("http"));
-    assert_eq!(invalid["success"], false);
-    assert_eq!(invalid["error"]["code"], -32602);
-    assert!(invalid["error"]["message"].as_str().unwrap().contains("Unsupported MCP connection type"));
-    assert!(bridge.getServiceInfo(&name).unwrap().ready);
+    let active = startRemoteServiceSession(
+        host.clone(),
+        &service,
+        &StartupDeadline::new(testScheduler(), 1000).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert!(active.ready);
+    assert_eq!(active.tools[0]["name"], "echo");
     let requests = host.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
     assert_eq!(requests[2].method, "GET");
@@ -363,9 +356,47 @@ async fn streamable_http_alias_connects_and_keeps_negotiated_session() {
                 .any(|(key, value)| key == "mcp-protocol-version" && value == "2025-03-26"));
         }
     }
-    drop(requests);
-    assert_eq!(bridge.unregisterMcpService(&name)["success"], true);
+    drop(active);
     assert_eq!(host.cancelled.lock().unwrap().len(), 4);
+}
+
+/// Equivalent aliases preserve a stateless session; invalid replacement never cancels it.
+#[tokio::test]
+async fn stateless_alias_registration_preserves_session_and_failure_state() {
+    let init = ScriptedResponse::response("application/json", "{\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\"}}");
+    let mut notification = ScriptedResponse::response("", "");
+    notification.head.as_mut().unwrap().statusCode = 202;
+    let mut noEvents = ScriptedResponse::response("", "");
+    noEvents.head.as_mut().unwrap().statusCode = 405;
+    let tools = ScriptedResponse::response("application/json", "{\"id\":2,\"result\":{\"tools\":[{\"name\":\"echo\"}]}}");
+    let mut failedCall = ScriptedResponse::response("text/plain", "session expired");
+    failedCall.head.as_mut().unwrap().statusCode = 404;
+    let host = ResponseHost::with(vec![init, notification, noEvents, tools, failedCall]);
+    let context = HostManager::default().withHostRuntimeTaskSchedulerHost(testScheduler()).withHttpHost(host.clone());
+    let bridge = MCPBridge::getInstance(&context);
+    let name = uuid::Uuid::new_v4().to_string();
+    let register = |transport: Option<&str>| bridge.registerRemoteMcpService(name.clone(), "https://test.invalid/mcp".into(),
+        transport.map(str::to_owned), None, None, BTreeMap::new());
+    assert_eq!(register(Some("streamable_http"))["success"], true);
+    assert_eq!(bridge.spawnMcpService(&context, &name, Some(1000)).await["success"], true);
+    for alias in [None, Some("http"), Some("streamableHttp"), Some(" httpStream "), Some("streamable-http")] {
+        assert_eq!(register(alias)["success"], true);
+        assert!(bridge.getServiceInfo(&name).unwrap().ready);
+    }
+    assert_eq!(host.requests.lock().unwrap().len(), 4);
+    assert_eq!(register(Some("unknown"))["success"], false);
+    assert!(bridge.getServiceInfo(&name).unwrap().ready);
+    assert_eq!(host.requests.lock().unwrap().len(), 4);
+    for request in host.requests.lock().unwrap().iter() {
+        assert!(!request.headers.iter().any(|(key, _)| key == "mcp-session-id"));
+    }
+    assert_eq!(bridge.callTool(&name, "echo", json!({})).await["success"], false);
+    let failed = bridge.getServiceInfo(&name).unwrap();
+    assert!(!failed.ready);
+    assert!(failed.runtimeState().starts_with("error:"));
+    assert!(failed.lastError.unwrap().contains("404"));
+    bridge.unregisterMcpService(&name);
+    assert_eq!(host.requests.lock().unwrap().len(), 5, "failed tool calls must never be replayed");
 }
 
 /// Receives accepted requests on the already open GET channel without a second POST.

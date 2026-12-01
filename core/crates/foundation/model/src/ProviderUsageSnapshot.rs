@@ -5,25 +5,17 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 #[allow(non_snake_case)]
 pub struct ProviderUsageSnapshot {
-    #[serde(default)]
     pub uncachedInputTokens: Option<i64>,
-    #[serde(default)]
     pub cachedInputTokens: Option<i64>,
-    #[serde(default)]
     pub cacheWriteTokens: Option<i64>,
-    #[serde(default)]
     pub totalInputTokens: Option<i64>,
-    #[serde(default)]
     pub outputTokens: Option<i64>,
-    #[serde(default)]
     pub reasoningTokens: Option<i64>,
     pub reasoningIncludedInOutput: bool,
     pub cacheWriteSeparateBilling: bool,
     /// Provider retry-loop attempts; None for records without retry tracking.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub attemptCount: Option<u32>,
     /// Attempts with no server usage; their charges are not included in these counters.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub unreportedAttemptCount: Option<u32>,
 }
 

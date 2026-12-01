@@ -47,16 +47,16 @@ class _DeviceSpaceGraphState extends State<DeviceSpaceGraph>
     vsync: this,
     duration: const Duration(seconds: 28),
   );
-  bool _topologyMode = false;
+  bool _topologyMode = true;
   bool _reduceMotion = false;
   bool _disconnecting = false;
   String? _selectedId;
   String? _hoveredId;
   String? _focusedId;
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_mode.isAnimating) _mode.value = _topologyMode ? 1 : 0;
     _reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (_reduceMotion) {
       _ambient.stop();
@@ -235,6 +235,29 @@ class _DeviceSpaceGraphState extends State<DeviceSpaceGraph>
                             color: scheme.primary,
                             text: '$online ${l10n.settingsRuntimePairedOnline}',
                           ),
+                          Text(
+                            copy.activeConnections(
+                              widget.topology.connections
+                                  .where(
+                                    (edge) =>
+                                        edge.status ==
+                                            generated
+                                                .RuntimeDeviceSpaceConnectionStatus
+                                                .online &&
+                                        (edge.firstDeviceId ==
+                                                widget
+                                                    .topology
+                                                    .currentDeviceId ||
+                                            edge.secondDeviceId ==
+                                                widget
+                                                    .topology
+                                                    .currentDeviceId),
+                                  )
+                                  .length,
+                            ),
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
                         ],
                       );
                       if (constraints.maxWidth < (copy.zh ? 260 : 400) ||
@@ -272,10 +295,7 @@ class _DeviceSpaceGraphState extends State<DeviceSpaceGraph>
                     final layout = _GraphLayout.create(
                       viewport,
                       widget.topology,
-                      metrics: _GraphNodeMetrics.of(
-                        viewport,
-                        compact: compact,
-                      ),
+                      metrics: _GraphNodeMetrics.of(viewport, compact: compact),
                     );
                     return SizedBox(
                       height: viewport.height,
@@ -292,36 +312,44 @@ class _DeviceSpaceGraphState extends State<DeviceSpaceGraph>
                     );
                   },
                 ),
-                AnimatedSize(
-                  duration: duration,
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: AnimatedSwitcher(
-                    duration: duration,
-                    child: selectedDevice == null
-                        ? _GraphFooter(
-                            key: ValueKey(_topologyMode),
-                            topologyMode: _topologyMode,
-                            empty: devices.length == 1,
-                            reduceMotion: _reduceMotion,
-                            compact: compact,
-                          )
-                        : _GraphDeviceDetails(
-                            key: ValueKey(selectedDevice.deviceId),
-                            device: selectedDevice,
-                            compact: compact,
-                            topology: widget.topology,
-                            busy: widget.busy || _disconnecting,
-                            onClose: _closeDetails,
-                            onDisconnect: () => _disconnect(selectedDevice),
-                          ),
-                  ),
-                ),
+                _buildConnectionDetails(compact, duration, selectedDevice),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  /// Keeps live detail updates synchronous when accessibility disables animation.
+  Widget _buildConnectionDetails(
+    bool compact,
+    Duration duration,
+    generated.RuntimeDeviceSpaceDevice? selectedDevice,
+  ) {
+    final Widget details = selectedDevice == null
+        ? _GraphFooter(
+            key: ValueKey(_topologyMode),
+            topologyMode: _topologyMode,
+            empty: widget.topology.devices.length == 1,
+            reduceMotion: _reduceMotion,
+            compact: compact,
+          )
+        : _GraphDeviceDetails(
+            key: ValueKey(selectedDevice.deviceId),
+            device: selectedDevice,
+            compact: compact,
+            topology: widget.topology,
+            busy: widget.busy || _disconnecting,
+            onClose: _closeDetails,
+            onDisconnect: () => _disconnect(selectedDevice),
+          );
+    if (_reduceMotion) return details;
+    return AnimatedSize(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(duration: duration, child: details),
     );
   }
 
@@ -403,7 +431,10 @@ class _DeviceSpaceGraphState extends State<DeviceSpaceGraph>
     return Positioned(
       key: ValueKey(id),
       left: frame.center.dx - metrics.extent / 2,
-      top: frame.center.dy - metrics.extent / 2 + (1 - entry) * 18 * metrics.scale,
+      top:
+          frame.center.dy -
+          metrics.extent / 2 +
+          (1 - entry) * 18 * metrics.scale,
       width: metrics.extent,
       height: metrics.extent,
       child: Opacity(
@@ -761,10 +792,7 @@ class _GraphFooter extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Divider(
-            height: 1,
-            color: _GraphPalette(scheme).divider,
-          ),
+          Divider(height: 1, color: _GraphPalette(scheme).divider),
           SizedBox(height: compact ? 8 : 12),
           Row(
             children: <Widget>[
@@ -912,11 +940,7 @@ class _GraphDeviceDetails extends StatelessWidget {
                     ),
                     if ((device.relayPath ?? const <String>[]).isNotEmpty)
                       Text(
-                        '${l10n.deviceSpaceRelayPath}: ${[
-                          l10n.deviceSpaceLocalDevice,
-                          for (final hop in device.relayPath!)
-                            peers[hop]?.deviceName ?? hop,
-                        ].join(' → ')}',
+                        '${l10n.deviceSpaceRelayPath}: ${[l10n.deviceSpaceLocalDevice, for (final hop in device.relayPath!) peers[hop]?.deviceName ?? hop].join(' → ')}',
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -965,6 +989,13 @@ class _GraphDeviceDetails extends StatelessWidget {
                             color: _connectionColor(edge.status, scheme),
                           ),
                         ),
+                        if (edge.paired || edge.automatic)
+                          TextSpan(
+                            text:
+                                ' · ${edge.paired ? copy.pairedConnection : copy.automaticConnection}',
+                          ),
+                        if (edge.roundTripMs != null)
+                          TextSpan(text: ' · ${edge.roundTripMs} ms'),
                       ],
                     ),
                     style: Theme.of(context).textTheme.labelMedium,
@@ -1000,8 +1031,13 @@ class _GraphCopy {
       ? '悬停或点击查看设备 · 点击中心展开拓扑'
       : 'Hover or select a device · Select the center to explore connections';
   String get topologyHint => zh
-      ? '实线直连在线 · 虚线已宣告 · 点击当前设备返回'
-      : 'Solid: direct online · Dashed: announced · Select your device to return';
+      ? '蓝色配对连接 · 青色自动连接 · 虚线为探测或远端宣告'
+      : 'Blue: paired · Teal: automatic · Dashed: probing or announced';
+  String get pairedConnection => zh ? '配对连接' : 'Paired connection';
+  String get automaticConnection =>
+      zh ? '空间自动连接' : 'Automatic Space connection';
+  String activeConnections(int count) =>
+      zh ? '$count 条本机直连' : '$count local links';
   String get empty => zh
       ? '空间已就绪，连接另一台设备，让协作从这里开始'
       : 'Your space is ready. Connect another device to get started.';
@@ -1009,14 +1045,17 @@ class _GraphCopy {
   String get compactRelationshipsHint => zh
       ? '点击查看设备 · 点击中心展开拓扑'
       : 'Tap a device for details · Tap the center for connections';
-  String get compactTopologyHint =>
-      zh ? '实线直连在线 · 点击当前设备返回' : 'Solid: direct online · Select your device to return';
+  String get compactTopologyHint => zh
+      ? '蓝色配对 · 青色自动 · 虚线探测或宣告'
+      : 'Blue: paired · Teal: automatic · Dashed: probing or announced';
   String get noConnections => zh ? '尚无连接记录' : 'No recorded connections';
 
   String connectionStatus(
     generated.RuntimeDeviceSpaceConnectionStatus status,
   ) => switch (status) {
     generated.RuntimeDeviceSpaceConnectionStatus.online => zh ? '在线' : 'Online',
+    generated.RuntimeDeviceSpaceConnectionStatus.connecting =>
+      zh ? '正在探测连接' : 'Connecting',
     generated.RuntimeDeviceSpaceConnectionStatus.offline =>
       zh ? '离线' : 'Offline',
     generated.RuntimeDeviceSpaceConnectionStatus.versionMismatch =>
@@ -1057,6 +1096,7 @@ Color _connectionColor(
   ColorScheme scheme,
 ) => switch (status) {
   generated.RuntimeDeviceSpaceConnectionStatus.online => scheme.primary,
+  generated.RuntimeDeviceSpaceConnectionStatus.connecting => scheme.tertiary,
   generated.RuntimeDeviceSpaceConnectionStatus.offline => scheme.outline,
   generated.RuntimeDeviceSpaceConnectionStatus.versionMismatch =>
     deviceCompatibilityColor(scheme),
