@@ -596,10 +596,22 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.0.4',
+      date: '2026-12-01',
+      items: <String>[
+        '\u5408\u5165\u4e0a\u6e38 16 \u6761\u63d0\u4ea4\uff08148 \u4e2a\u6587\u4ef6\uff09',
+        '\u6d4f\u89c8\u5668\u8fdc\u7a0b\u5408\u6210\u5e27\u6309\u89c2\u770b\u65b9\u4fe1\u8d37\u6d41\u5f0f\u4f20\u8f93',
+        '\u89e3\u9664\u5bf9\u8bdd\u56fa\u5b9a 100 \u8f6e\u4e0a\u9650',
+        '\u4fee\u590d\u8bbe\u7f6e\u9875\u9500\u6bc1\u540e STT \u4f9b\u5e94\u5546\u7f16\u8f91\u4e22\u5931',
+        '\u652f\u6301\u5b8c\u6574\u7684 LaTeX \u5b57\u4f53\u4e0e\u5c3a\u5bf8\u6392\u7248',
+        '\u6b63\u5f0f\u542f\u7528\u4ed3\u5e93\u81ea\u52a8\u53d1\u5e03 Release\uff0c\u5e94\u7528\u5185\u5168\u91cf\u66f4\u65b0\u53ef\u7528',
+      ],
+    ),
+
+    (
       version: '2.0.0-yang0.0.3',
       date: '2026-12-01',
       items: <String>[
-        '\u5408\u5165\u4e0a\u6e38 40 \u6761\u63d0\u4ea4\uff08156 \u4e2a\u6587\u4ef6\uff09',
         '\u4e0a\u6e38\u589e\u52a0\u63d2\u4ef6 provider \u914d\u989d\u7a97\u53e3\u3001\u5305 logo \u4e0e\u7b7e\u5230\u94a9\u5b50',
         '\u4e0a\u6e38\u65b0\u589e provider \u8d26\u53f7\u6c60\u4e0e\u7edf\u4e00\u7684\u6a21\u578b\u76ee\u5f55 / ToolPkg \u8bbe\u7f6e',
         '\u7f51\u5173\u63a7\u5236\u7aef\u6309\u8eab\u4efd\u9694\u79bb\u5e76\u6821\u9a8c\u5ba2\u6237\u7aef\u8eab\u4efd',
