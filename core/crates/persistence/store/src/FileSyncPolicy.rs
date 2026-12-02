@@ -35,6 +35,23 @@ impl Default for FileSyncPolicy {
                 ".dart_tool/",
                 ".gradle/",
                 "__pycache__/",
+                // Vendored toolchains and SDK trees are read-only dependencies
+                // that no peer ever needs to exchange, yet they dominate the
+                // file count of a coding workspace. Scanning them turns every
+                // poll into a full-tree walk over tens of thousands of entries.
+                "_toolchain/",
+                "**/_toolchain/",
+                "**/sysroot/",
+                "**/prebuilt/",
+                "**/.cxx/",
+                "**/.cargo/",
+                "**/android-sdk/",
+                "**/ndk/",
+                // Reference sidecars are derived metadata that the review plugin
+                // regenerates on demand; syncing them doubles the entry count
+                // of every reviewed file. Kept as a literal because this array
+                // is a homogeneous &str list built at compile time.
+                "*.operit-ref.json",
             ]
             .into_iter()
             .map(str::to_string)
