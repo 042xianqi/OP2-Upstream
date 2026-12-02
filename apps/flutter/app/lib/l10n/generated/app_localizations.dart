@@ -11643,18 +11643,6 @@ abstract class AppLocalizations {
   /// **'TTS providers'**
   String get speechTtsProviders;
 
-  /// No description provided for @ttsQuickVoiceAlreadyReady.
-  ///
-  /// In en, this message translates to:
-  /// **'Offline voice is ready, playing a sample.'**
-  String get ttsQuickVoiceAlreadyReady;
-
-  /// No description provided for @ttsQuickVoiceInstalled.
-  ///
-  /// In en, this message translates to:
-  /// **'Offline voice installed, playing a sample.'**
-  String get ttsQuickVoiceInstalled;
-
   /// No description provided for @speechAddTtsProvider.
   ///
   /// In en, this message translates to:

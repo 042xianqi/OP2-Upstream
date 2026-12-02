@@ -6360,12 +6360,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get speechTtsProviders => 'TTS 供应商';
 
   @override
-  String get ttsQuickVoiceAlreadyReady => '离线语音已就绪，正在试听。';
-
-  @override
-  String get ttsQuickVoiceInstalled => '离线语音已安装，正在试听。';
-
-  @override
   String get speechAddTtsProvider => '添加 TTS 供应商';
 
   @override

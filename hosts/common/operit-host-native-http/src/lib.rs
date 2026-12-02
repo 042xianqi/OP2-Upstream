@@ -921,7 +921,7 @@ async fn downloadOneFileAsync(
     fs::create_dir_all(parent).map_err(|error| HostError::new(error.to_string()))?;
     let partialPath = httpDownloadPartialTargetPath(&file.targetPath);
     let partialTarget = Path::new(&partialPath);
-    let retainedBytes = prepareResumableDownload(target, partialTarget, file.expectedBytes)?;
+    let mut retainedBytes = prepareResumableDownload(target, partialTarget, file.expectedBytes)?;
     if retainedBytes == file.expectedBytes {
         completedFiles.fetch_add(1, Ordering::SeqCst);
         downloadedBytes.fetch_add(retainedBytes, Ordering::SeqCst);
@@ -960,22 +960,35 @@ async fn downloadOneFileAsync(
             return Err(HostError::new(format!("HTTP download cancelled: {downloadId}")));
         }
     };
-    let expectedStatus = match retainedBytes {
-        0 => StatusCode::OK,
-        _ => StatusCode::PARTIAL_CONTENT,
+    let acceptable = match retainedBytes {
+        0 => response.status() == StatusCode::OK,
+        // 206 is the resumable path; 200 means the server sent the whole file
+        // and the retained prefix is discarded just below.
+        _ => matches!(response.status(), StatusCode::PARTIAL_CONTENT | StatusCode::OK),
     };
-    if response.status() != expectedStatus {
+    if !acceptable {
         return Err(HostError::new(format!(
             "HTTP download request returned unexpected status: {} expected={} actual={}",
             file.url,
-            expectedStatus,
+            if retainedBytes == 0 {
+                StatusCode::OK
+            } else {
+                StatusCode::PARTIAL_CONTENT
+            },
             response.status()
         )));
+    }
+    let finalUrl = response.url().to_string();
+    // Some CDNs ignore Range and answer 200 with the entire body. Retrying from
+    // scratch is correct there; the retained prefix must be discarded first or
+    // the appended bytes would corrupt the file.
+    if retainedBytes > 0 && response.status() == StatusCode::OK {
+        fs::remove_file(partialTarget).map_err(|error| HostError::new(error.to_string()))?;
+        retainedBytes = 0;
     }
     if retainedBytes > 0 {
         validateContentRange(response.headers(), retainedBytes, file.expectedBytes)?;
     }
-    let finalUrl = response.url().to_string();
     let mut output = fs::OpenOptions::new()
         .create(true)
         .append(true)

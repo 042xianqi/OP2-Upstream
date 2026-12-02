@@ -3259,8 +3259,6 @@
   "speechTtsMissingId": "TTS 配置 ID 为空，不能试听",
   "speechTtsPreviewPlaying": "已开始播放 TTS 试听",
   "speechTtsProviders": "TTS 供应商",
-  "ttsQuickVoiceAlreadyReady": "离线语音已就绪，正在试听。",
-  "ttsQuickVoiceInstalled": "离线语音已安装，正在试听。",
   "speechAddTtsProvider": "添加 TTS 供应商",
   "speechSttCurrentCannotDelete": "当前正在使用的 STT 配置不能删除",
   "speechDeleteSttProvider": "删除 STT 供应商",

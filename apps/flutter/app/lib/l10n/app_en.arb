@@ -3518,8 +3518,6 @@
   "speechTtsMissingId": "Cannot preview without a TTS configuration ID",
   "speechTtsPreviewPlaying": "TTS preview started",
   "speechTtsProviders": "TTS providers",
-  "ttsQuickVoiceAlreadyReady": "Offline voice is ready, playing a sample.",
-  "ttsQuickVoiceInstalled": "Offline voice installed, playing a sample.",
   "speechAddTtsProvider": "Add TTS provider",
   "speechSttCurrentCannotDelete": "The active STT configuration cannot be deleted",
   "speechDeleteSttProvider": "Delete STT provider",
