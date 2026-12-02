@@ -10,7 +10,13 @@ New-Item -ItemType Directory -Force -Path $sourcesDir | Out-Null
 $items = @(
     @{
         Name = "busybox-1.38.0"
+        # FORK: busybox.net 对 GitHub runner 经常超时（run#69/#70 都卡在这里 2 分钟），
+        # 所以多给几个镜像，按顺序试，任一成功即可（SHA256 仍统一校验）
         Url = "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
+        # 实测 2026-12-03：buildroot 的源码镜像可用且 SHA256 一致（2.6MB / 2.6s）
+        FallbackUrls = @(
+            "https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2"
+        )
         Archive = "busybox-1.38.0.tar.bz2"
         Sha256 = "34F9EA6FF8636F2C9241153B9114EEFA9E65674A45318AE1EF95BB5F31C53BB2"
         Extracted = "busybox-1.38.0"
@@ -38,10 +44,62 @@ $items = @(
     }
 )
 
+function Get-ArchiveWithRetry {
+    param($Item, $ArchivePath)
+    $allUrls = @($Item.Url)
+    if ($Item.ContainsKey("FallbackUrls")) { $allUrls += $Item.FallbackUrls }
+    $attempt = 0
+    foreach ($u in $allUrls) {
+        $attempt++
+        for ($try = 1; $try -le 2; $try++) {
+            try {
+                Write-Host "  [$attempt/$($allUrls.Count)] try $try : $u"
+                $sw = [Diagnostics.Stopwatch]::StartNew()
+                # 300s 超时护栏：busybox.net 直连会挂 2 分钟以上，不如早点换镜像
+                $job = Start-Job -ScriptBlock {
+                    param($uri, $out)
+                    Invoke-WebRequest -Uri $uri -OutFile $out -TimeoutSec 300 -UseBasicParsing
+                } -ArgumentList $u, $ArchivePath
+                if (-not (Wait-Job $job -Timeout 320)) {
+                    Stop-Job $job -Force; Remove-Job $job -Force
+                    throw "timed out after 320s"
+                }
+                Receive-Job $job | Out-Null
+                Remove-Job $job -Force
+                $sw.Stop()
+                if (-not (Test-Path $ArchivePath) -or (Get-Item $ArchivePath).Length -eq 0) {
+                    throw "empty file"
+                }
+                Write-Host ("    ok in {0:N1}s ({1:N1} MB)" -f $sw.Elapsed.TotalSeconds, ((Get-Item $ArchivePath).Length / 1MB))
+                return
+            } catch {
+                Write-Host "    failed: $($_.Exception.Message)"
+                if (Test-Path $ArchivePath) { Remove-Item $ArchivePath -Force }
+                if ($try -lt 2) { Start-Sleep -Seconds 3 }
+            }
+        }
+    }
+    throw "$($Item.Archive): all $($allUrls.Count) mirror(s) failed"
+}
+
 foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
-    Write-Host "Downloading $($item.Name)"
-    Invoke-WebRequest -Uri $item.Url -OutFile $archivePath
+
+    $cached = $false
+    if (Test-Path $archivePath) {
+        $h = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
+        if ($h -eq $item.Sha256) {
+            Write-Host "$($item.Name): cached, SHA256 ok"
+            $cached = $true
+        } else {
+            Remove-Item $archivePath -Force
+        }
+    }
+
+    if (-not $cached) {
+        Write-Host "Downloading $($item.Name)"
+        Get-ArchiveWithRetry -Item $item -ArchivePath $archivePath
+    }
 
     $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
     if ($actualSha256 -ne $item.Sha256) {
