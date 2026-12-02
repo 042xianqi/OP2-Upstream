@@ -51,6 +51,8 @@ fn encode(value: CoreValue) -> Value {
         CoreValue::Bytes(v) => json!({"kind":"bytes","value":v.as_ref()}),
         CoreValue::List(v) => json!({"kind":"list","value":v.into_iter().map(encode).collect::<Vec<_>>()}),
         CoreValue::Map(v) => json!({"kind":"map","value":v.into_iter().map(|(k,v)|(k,encode(v))).collect::<serde_json::Map<_,_>>()}),
+        // A snapshot carries an immutable payload; the wire form is its materialized value.
+        CoreValue::Snapshot(v) => encode(v.materialize().expect("snapshot payload must materialize before transport")),
     }
 }
 
