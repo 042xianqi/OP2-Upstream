@@ -81,7 +81,6 @@ int main(int argc, char **argv) {
     for (const char *c = manager; *c; ++c) {
         if (!isalnum((unsigned char) *c) && *c != '.' && *c != '_') return 64;
     }
-    }
     enter_shell();
     signal(SIGHUP, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
