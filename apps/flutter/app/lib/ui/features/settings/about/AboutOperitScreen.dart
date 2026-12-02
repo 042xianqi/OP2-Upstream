@@ -596,6 +596,31 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
+      version: '2.0.0-yang0.1.4',
+      date: '2026-12-02',
+      items: <String>[
+        '\u4fee\u590d\u6a21\u578b\u4e0b\u8f7d\u88ab CDN \u62d2\u7edd\uff1a\u8bf7\u6c42\u7edf\u4e00\u643a\u5e26 User-Agent\uff0cmodelscope \u4e0d\u518d\u8fd4\u56de 403',
+        '\u4e0b\u8f7d\u4e2d\u65ad\u540e\u7eed\u4f20\u65f6\uff0c\u82e5\u670d\u52a1\u5668\u5ffd\u7565 Range \u8fd4\u56de\u6574\u6587\u4ef6\u5219\u81ea\u52a8\u4ece\u5934\u91cd\u4e0b\uff0c\u4e0d\u518d\u76f4\u63a5\u62a5\u9519',
+        '\u6e05\u7406\u8bef\u63d0\u4ea4\u7684 UI \u6d4b\u8bd5\u4ea7\u7269\u76ee\u5f55\uff0c\u4ed3\u5e93\u4e0d\u518d\u8ddf\u8e2a\u8fd0\u884c\u8f93\u51fa',
+      ],
+    ),
+    (
+      version: '2.0.0-yang0.1.3',
+      date: '2026-12-02',
+      items: <String>[
+        '\u79fb\u9664 TTS \u5f00\u7bb1\u8bed\u97f3\u5361\u7247\u4e0e\u4e00\u952e\u5b89\u88c5\u52a8\u4f5c\uff0c\u6062\u590d\u5b98\u65b9\u8bed\u97f3\u8bbe\u7f6e\u754c\u9762',
+        '\u5df2\u914d\u7f6e\u7684 TTS \u4f9b\u5e94\u5546\u4e0e\u5f53\u524d\u9009\u4e2d\u9879\u5b8c\u6574\u4fdd\u7559',
+      ],
+    ),
+    (
+      version: '2.0.0-yang0.1.2',
+      date: '2026-12-02',
+      items: <String>[
+        '\u4fee\u590d summarizeMemory \u4e0e\u6d88\u606f hook \u53c2\u6570\uff0c\u5bf9\u9f50\u5b98\u65b9 per-runtime API',
+        '\u4e0a\u4e0b\u6587\u538b\u7f29\u4e0e token \u7528\u91cf\u900f\u4f20\u63d2\u4ef6\u6309\u5b98\u65b9\u5b9e\u73b0\u91cd\u5efa',
+      ],
+    ),
+    (
       version: '2.0.0-yang0.1.1',
       date: '2026-12-02',
       items: <String>[

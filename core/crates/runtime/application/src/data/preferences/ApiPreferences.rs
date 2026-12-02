@@ -25,7 +25,7 @@ impl ApiPreferences {
     pub const DEFAULT_DISABLE_STREAM_OUTPUT: bool = false;
     pub const DEFAULT_DISABLE_USER_PREFERENCE_DESCRIPTION: bool = false;
     pub const DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS: i32 = 10;
-    pub const DEFAULT_TOOLPKG_PRE_HOOK_TIMEOUT_SECONDS: i32 = 10;
+    pub const DEFAULT_TOOLPKG_PRE_HOOK_TIMEOUT_SECONDS: i32 = 60;
     pub const DEFAULT_TOOL_PROMPT_VISIBILITY_JSON: &'static str = "{}";
     pub const DEFAULT_FEATURE_TOGGLES_JSON: &'static str = "{}";
 
@@ -529,7 +529,7 @@ impl ApiPreferences {
             Ok(preferences
                 .getTyped::<i32>(&stringPreferencesKey("toolpkg_pre_hook_timeout_seconds"))?
                 .unwrap_or(Self::DEFAULT_TOOLPKG_PRE_HOOK_TIMEOUT_SECONDS)
-                .clamp(1, 60))
+                .clamp(1, 300))
         })
     }
 
@@ -671,7 +671,7 @@ impl ApiPreferences {
         self.apiDataStore.edit(|preferences| {
             preferences.set(
                 &stringPreferencesKey("toolpkg_pre_hook_timeout_seconds"),
-                seconds.clamp(1, 60),
+                seconds.clamp(1, 300),
             );
         })
     }
@@ -692,7 +692,7 @@ impl ApiPreferences {
         Ok(preferences
             .getTyped::<i32>(&stringPreferencesKey("toolpkg_pre_hook_timeout_seconds"))?
             .unwrap_or(Self::DEFAULT_TOOLPKG_PRE_HOOK_TIMEOUT_SECONDS)
-            .clamp(1, 60))
+            .clamp(1, 300))
     }
 }
 
