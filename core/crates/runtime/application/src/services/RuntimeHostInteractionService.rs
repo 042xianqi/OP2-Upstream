@@ -825,6 +825,7 @@ struct ChatToolPermissionState {
 }
 
 struct ChatToolPermissionBroker {
+    scope: String,
     state: Mutex<ChatToolPermissionState>,
     changed: Notify,
     requests: MutableStateFlow<Vec<RuntimeHostInteractionToolPermissionRequest>>,
@@ -833,6 +834,7 @@ struct ChatToolPermissionBroker {
 impl Default for ChatToolPermissionBroker {
     fn default() -> Self {
         Self {
+            scope: String::new(),
             state: Mutex::new(ChatToolPermissionState::default()),
             changed: Notify::new(),
             requests: mutableStateFlow(Vec::new()),
@@ -840,7 +842,7 @@ impl Default for ChatToolPermissionBroker {
     }
 }
 
-static CHAT_TOOL_PERMISSIONS: OnceLock<ChatToolPermissionBroker> = OnceLock::new();
+static CHAT_TOOL_PERMISSIONS: OnceLock<Mutex<BTreeMap<String, Arc<ChatToolPermissionBroker>>>> = OnceLock::new();
 
 /// Retires a pending approval when its awaiting tool future completes or is cancelled.
 struct ChatToolPermissionRequestGuard<'a> {
@@ -859,9 +861,10 @@ impl Drop for ChatToolPermissionRequestGuard<'_> {
     }
 }
 
-/// Returns the process-wide chat tool permission broker.
-fn chatToolPermissionBroker() -> &'static ChatToolPermissionBroker {
-    CHAT_TOOL_PERMISSIONS.get_or_init(ChatToolPermissionBroker::default)
+/// Returns approval state only for the addressed Core owner namespace.
+fn chatToolPermissionBroker(scope: &str) -> Arc<ChatToolPermissionBroker> {
+    CHAT_TOOL_PERMISSIONS.get_or_init(Default::default).lock().expect("Permission registry poisoned")
+        .entry(scope.into()).or_insert_with(|| Arc::new(ChatToolPermissionBroker { scope: scope.into(), ..Default::default() })).clone()
 }
 
 impl ChatToolPermissionBroker {
@@ -878,10 +881,10 @@ impl ChatToolPermissionBroker {
                 .cmp(&right.requestedAtMillis)
                 .then_with(|| left.requestId.cmp(&right.requestId))
         });
-        crate::services::WorkActivityService::permissionsChanged(requests.clone());
+        crate::services::WorkActivityService::permissionsChanged(&self.scope, requests.clone());
         if self.requests.value() != requests {
             self.requests.set_value(requests);
-            crate::plugins::toolpkg::ToolPkgToolPermissionBridge::ToolPkgToolPermissionBridge::notify();
+            crate::plugins::toolpkg::ToolPkgToolPermissionBridge::ToolPkgToolPermissionBridge::notify(&self.scope);
         }
     }
 
@@ -1416,14 +1419,6 @@ impl RuntimeHostInteractionService {
     }
 }
 
-/// Requests browser automation from the owner host and waits for a response.
-pub fn requestOwnerBrowserAutomation(
-    payload: RuntimeHostInteractionBrowserAutomationPayload,
-    timeout: Duration,
-) -> Result<RuntimeHostInteractionBrowserAutomationResponse, String> {
-    requestOwnerBrowserAutomationScoped("", payload, timeout)
-}
-
 /// Requests a browser session command from the owner host and waits without
 /// blocking the calling runtime worker.
 pub async fn requestOwnerBrowserSessionAsync(
@@ -1434,11 +1429,11 @@ pub async fn requestOwnerBrowserSessionAsync(
 }
 
 /// Requests a web visit from the owner host and waits for a response.
-pub fn requestOwnerWebVisit(
+pub fn requestOwnerWebVisit(scope: &str,
     payload: RuntimeHostInteractionWebVisitPayload,
     timeout: Duration,
 ) -> Result<RuntimeHostInteractionWebVisitResponse, String> {
-    let response = runtimeHostInteractionBroker().request(
+    let response = scopedBroker(scope).request(
         RuntimeHostInteractionTarget::OwnerHost,
         RuntimeHostInteractionRequest::webVisit(payload),
         timeout,
@@ -1446,30 +1441,6 @@ pub fn requestOwnerWebVisit(
     response
         .webVisit
         .ok_or_else(|| "web visit response payload is missing".to_string())
-}
-
-/// Requests a Compose WebView controller action from the owner host.
-pub fn requestOwnerComposeWebViewController(
-    payload: RuntimeHostInteractionComposeWebViewControllerPayload,
-    timeout: Duration,
-) -> Result<RuntimeHostInteractionComposeWebViewControllerResponse, String> {
-    requestOwnerComposeWebViewControllerScoped("", payload, timeout)
-}
-
-/// Requests one Compose DSL file-picker interaction from the owner host.
-pub fn requestOwnerComposeFilePicker(
-    payload: RuntimeHostInteractionComposeFilePickerPayload,
-    timeout: Duration,
-) -> Result<RuntimeHostInteractionComposeFilePickerResponse, String> {
-    requestOwnerComposeFilePickerScoped("", payload, timeout)
-}
-
-/// Requests an export through the owner host file-save selector.
-pub fn requestOwnerComposeFileSave(
-    payload: RuntimeHostInteractionComposeFileSavePayload,
-    timeout: Duration,
-) -> Result<RuntimeHostInteractionComposeFileSaveResponse, String> {
-    requestOwnerComposeFileSaveScoped("", payload, timeout)
 }
 
 /// Requests a screenshot capture from the owner host.
@@ -1516,11 +1487,11 @@ pub fn requestOwnerSystemRecognizeText(
 }
 
 /// Requests a system operation from the owner host.
-pub fn requestOwnerSystemOperation(
+pub fn requestOwnerSystemOperation(scope: &str,
     payload: RuntimeHostInteractionSystemOperationPayload,
     timeout: Duration,
 ) -> Result<RuntimeHostInteractionSystemOperationResponse, String> {
-    let response = runtimeHostInteractionBroker().request(
+    let response = scopedBroker(scope).request(
         RuntimeHostInteractionTarget::OwnerHost,
         RuntimeHostInteractionRequest::systemOperation(payload),
         timeout,
@@ -1544,11 +1515,11 @@ pub fn requestOwnerSystemVideoRead(
 }
 
 /// Awaits a system operation on the owner event loop, including single-threaded hosts.
-pub async fn requestOwnerSystemOperationAsync(
+pub async fn requestOwnerSystemOperationAsync(scope: &str,
     payload: RuntimeHostInteractionSystemOperationPayload,
     timeout: Duration,
 ) -> Result<RuntimeHostInteractionSystemOperationResponse, String> {
-    let response = runtimeHostInteractionBroker().requestAsync(
+    let response = scopedBroker(scope).requestAsync(
         RuntimeHostInteractionTarget::OwnerHost,
         RuntimeHostInteractionRequest::systemOperation(payload),
         timeout,
@@ -1677,8 +1648,8 @@ pub fn requestOwnerLocalInference(
 }
 
 /// Returns unresolved public requests for plugin approval presenters across chats.
-pub fn pendingToolPermissions() -> Vec<RuntimeHostInteractionToolPermissionRequest> {
-    let mut requests = chatToolPermissionBroker().requests.value();
+pub fn pendingToolPermissions(scope: &str) -> Vec<RuntimeHostInteractionToolPermissionRequest> {
+    let mut requests = chatToolPermissionBroker(scope).requests.value();
     for request in &mut requests {
         request.tool.parameters.retain(|parameter| !matches!(parameter.name.as_str(),
             "__operit_package_caller_name" | "__operit_package_chat_id" | "__operit_package_caller_card_id"));
@@ -1688,9 +1659,10 @@ pub fn pendingToolPermissions() -> Vec<RuntimeHostInteractionToolPermissionReque
 
 /// Returns the permission requests currently pending for one chat.
 pub fn chatToolPermissionRequestsFlow(
+    scope: &str,
     chatId: String,
 ) -> StateFlow<Vec<RuntimeHostInteractionToolPermissionRequest>> {
-    chatToolPermissionBroker()
+    chatToolPermissionBroker(scope)
         .requests
         .asStateFlow()
         .map(move |requests| {
@@ -1703,21 +1675,23 @@ pub fn chatToolPermissionRequestsFlow(
 
 /// Responds to a permission request through its owning chat scope.
 pub fn respondChatToolPermission(
+    scope: &str,
     chatId: String,
     requestId: String,
     result: String,
 ) -> Result<(), String> {
-    chatToolPermissionBroker().respond(&chatId, &requestId, result)
+    chatToolPermissionBroker(scope).respond(&chatId, &requestId, result)
 }
 
 /// Publishes a permission request into its chat state and awaits the chat decision.
 pub async fn requestChatToolPermissionAsync(
+    scope: &str,
     chatId: String,
     tool: RuntimeHostInteractionToolPermissionTool,
     description: String,
     timeout: Duration,
 ) -> Result<String, String> {
-    chatToolPermissionBroker()
+    chatToolPermissionBroker(scope)
         .request(chatId, tool, description, timeout)
         .await
 }
@@ -1964,6 +1938,27 @@ impl RuntimeHostInteractionBroker {
 mod tests {
     use super::*;
 
+    /// Rejects another identity's approval even when both identities use the same chat ID.
+    #[test]
+    fn permission_requests_stay_with_their_core_owner() {
+        let first = chatToolPermissionBroker("permission-core-first");
+        let second = chatToolPermissionBroker("permission-core-second");
+        let request = RuntimeHostInteractionToolPermissionRequest {
+            requestId: "owner-request".into(), chatId: "same-chat".into(),
+            tool: RuntimeHostInteractionToolPermissionTool { name: "write_file".into(), parameters: vec![] },
+            description: "Write".into(), requestedAtMillis: 1,
+        };
+        let mut state = first.state.lock().unwrap();
+        state.pending.insert(request.requestId.clone(), request);
+        first.refreshRequests(&state);
+        drop(state);
+        assert_eq!(pendingToolPermissions("permission-core-first").len(), 1);
+        assert!(pendingToolPermissions("permission-core-second").is_empty());
+        assert!(second.respond("same-chat", "owner-request", "allow".into()).is_err());
+        first.respond("same-chat", "owner-request", "deny".into()).unwrap();
+        assert!(pendingToolPermissions("permission-core-first").is_empty());
+    }
+
     /// Prevents another identity from observing, acknowledging or answering owner requests.
     #[test]
     fn ownerInteractionScopesAreIsolated() {
@@ -1979,6 +1974,22 @@ mod tests {
         assert!(second.acknowledge(&id).is_err());
         assert!(second.respond(&id, RuntimeHostInteractionResponse::empty()).is_err());
         first.acknowledge(&id).unwrap();
+        let request = std::thread::spawn(|| requestOwnerSystemOperation("identity-broker-test-first",
+            RuntimeHostInteractionSystemOperationPayload { operation: "toast".into(), paramsJson: "{}".into() },
+            Duration::from_secs(5)));
+        let mut state = first.state.lock().unwrap();
+        while state.pending.is_empty() {
+            let (next, timeout) = first.changed.wait_timeout(state, Duration::from_secs(5)).unwrap();
+            assert!(!timeout.timed_out(), "Scoped owner operation was not published");
+            state = next;
+        }
+        let id = state.pending.keys().next().unwrap().clone();
+        assert!(!second.state.lock().unwrap().pending.contains_key(&id));
+        drop(state);
+        let mut response = RuntimeHostInteractionResponse::empty();
+        response.systemOperation = Some(RuntimeHostInteractionSystemOperationResponse { resultJson: "{\"success\":true}".into() });
+        first.respond(&id, response).unwrap();
+        assert_eq!(request.join().unwrap().unwrap().resultJson, "{\"success\":true}");
     }
 
     /// Creates an isolated broker snapshot with requests in two different chats.
