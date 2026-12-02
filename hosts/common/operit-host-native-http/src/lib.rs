@@ -15,6 +15,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
+
+/// Sent on every request because several CDNs reject UA-less traffic outright.
+const DEFAULT_HTTP_USER_AGENT: &str =
+    concat!("Operit2/", env!("CARGO_PKG_VERSION"), " (Android)");
 use tokio_tungstenite::tungstenite;
 
 use operit_host_api::{
@@ -853,6 +857,8 @@ fn buildHttpStreamClient(
 ) -> HostResult<AsyncClient> {
     let mut builder = AsyncClient::builder()
         .connector_layer(connector::ConnectionTaskLayer)
+        // Some CDNs reject requests without a User-Agent, so one is always sent.
+        .user_agent(DEFAULT_HTTP_USER_AGENT)
         .danger_accept_invalid_certs(ignoreSsl);
     if connectTimeoutSeconds > 0 {
         builder = builder.connect_timeout(Duration::from_secs(connectTimeoutSeconds));
