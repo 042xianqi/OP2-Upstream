@@ -10,7 +10,6 @@ import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as generated;
 import '../../../../core/runtime/RuntimeBootstrapManager.dart';
-import '../../../../data/preferences/UserPreferencesManager.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../common/DeviceSpaceDiscoveryPanel.dart';
 import '../../../common/device/DeviceSphere.dart';
@@ -1334,12 +1333,6 @@ class _RuntimeSettingsPanelState extends State<RuntimeSettingsPanel>
         ],
       ),
       _SectionCard(
-        title: l10n.settingsRuntimeSpaceSyncSection,
-        children: <Widget>[
-          _SpaceSyncSwitch(clients: _clients),
-        ],
-      ),
-      _SectionCard(
         title: l10n.settingsRuntimeIdentitiesAndPermissions,
         children: <Widget>[
           NetworkControlPanel(
@@ -2156,76 +2149,6 @@ Color _remoteProbeColor(ColorScheme scheme, _PairedRemoteProbeState state) {
     _PairedRemoteProbeState.error => scheme.error,
     _PairedRemoteProbeState.removedFromSpace => scheme.error,
   };
-}
-
-/// Builds the opt-in switch that owns the workspace scanner lifecycle.
-class _SpaceSyncSwitch extends StatefulWidget {
-  const _SpaceSyncSwitch({required this.clients});
-
-  final GeneratedCoreProxyClients clients;
-
-  @override
-  State<_SpaceSyncSwitch> createState() => _SpaceSyncSwitchState();
-}
-
-class _SpaceSyncSwitchState extends State<_SpaceSyncSwitch> {
-  bool _busy = false;
-
-  /// Mirrors the persisted value so the switch is correct even when this page
-  /// is opened before the runtime start path has run.
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_loadPersisted());
-  }
-
-  Future<void> _loadPersisted() async {
-    final enabled = await const UserPreferencesManager()
-        .loadSpaceSyncEnabled();
-    if (mounted) UserPreferencesManager.spaceSyncEnabled.value = enabled;
-  }
-
-  /// Applies the toggle immediately so the scanner starts or stops with the UI.
-  Future<void> _apply(bool enabled) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    final service = widget.clients.server.runtimeRemoteLinkService;
-    try {
-      if (enabled) {
-        await service.startSpaceSync();
-      } else {
-        await service.stopSpaceSync();
-      }
-      await const UserPreferencesManager().saveSpaceSyncEnabled(enabled);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(
-          context,
-        )?.showSnackBar(SnackBar(content: Text('$error')));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// Keeps the switch bound to the persisted value, not to local widget state.
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return ValueListenableBuilder<bool>(
-      valueListenable: UserPreferencesManager.spaceSyncEnabled,
-      builder: (context, enabled, _) => SwitchListTile(
-        key: const ValueKey('settings.spaceSyncEnabled'),
-        contentPadding: EdgeInsets.zero,
-        dense: true,
-        visualDensity: VisualDensity.compact,
-        title: Text(l10n.settingsRuntimeSpaceSyncEnabled),
-        subtitle: Text(l10n.settingsRuntimeSpaceSyncEnabledDescription),
-        value: enabled,
-        onChanged: _busy ? null : (value) => unawaited(_apply(value)),
-      ),
-    );
-  }
 }
 
 /// Names one paired-device probe state.

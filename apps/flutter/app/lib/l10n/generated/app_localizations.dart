@@ -4246,10 +4246,22 @@ abstract class AppLocalizations {
   /// **'Add'**
   String get settingsModelAddModelShort;
 
+  /// No description provided for @settingsModelAddFromList.
+  ///
+  /// In en, this message translates to:
+  /// **'Add from list'**
+  String get settingsModelAddFromList;
+
+  /// No description provided for @settingsModelAddManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Add manually'**
+  String get settingsModelAddManual;
+
   /// No description provided for @settingsModelSyncModels.
   ///
   /// In en, this message translates to:
-  /// **'Sync models'**
+  /// **'Sync all models'**
   String get settingsModelSyncModels;
 
   /// No description provided for @settingsModelSyncingModels.
@@ -5615,21 +5627,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connection status for this device and its device space.'**
   String get settingsRuntimeConnectionDescription;
-  /// No description provided for @settingsRuntimeSpaceSyncSection.
-  ///
-  /// In en, this message translates to:
-  /// **'Space synchronization'**
-  String get settingsRuntimeSpaceSyncSection;
-  /// No description provided for @settingsRuntimeSpaceSyncEnabled.
-  ///
-  /// In en, this message translates to:
-  /// **'Workspace file synchronization'**
-  String get settingsRuntimeSpaceSyncEnabled;
-  /// No description provided for @settingsRuntimeSpaceSyncEnabledDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Scans the workspace so file edits reach other devices. Off by default; turning it off keeps this device from walking the workspace tree in the background.'**
-  String get settingsRuntimeSpaceSyncEnabledDescription;
 
   /// No description provided for @settingsRuntimeCurrentSpace.
   ///
@@ -9614,6 +9611,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Synced with {device}'**
   String deviceSpaceSyncCompleted(String device);
+
+  /// No description provided for @deviceSpaceSyncOtherLinks.
+  ///
+  /// In en, this message translates to:
+  /// **'Other devices’ sync'**
+  String get deviceSpaceSyncOtherLinks;
+
+  /// No description provided for @deviceSpaceSyncFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync failed'**
+  String get deviceSpaceSyncFailed;
+
+  /// No description provided for @deviceSpaceSyncRawError.
+  ///
+  /// In en, this message translates to:
+  /// **'Show original error'**
+  String get deviceSpaceSyncRawError;
 
   /// No description provided for @deviceSpaceSyncChecking.
   ///

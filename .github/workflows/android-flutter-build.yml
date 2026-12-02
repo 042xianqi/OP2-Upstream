@@ -68,7 +68,7 @@ jobs:
   build-android:
     needs: build-android-runtime
     runs-on: windows-2025
-    timeout-minutes: 240
+    timeout-minutes: 180
     env:
       RUSTFLAGS: -Awarnings
       RUST_TOOLCHAIN_VERSION: 1.95.0
@@ -94,22 +94,11 @@ jobs:
         with:
           node-version: 24
 
-      - name: Enable pnpm via corepack
-        shell: pwsh
-        run: corepack enable
-
-      - name: Install repository TypeScript compiler
-        shell: pwsh
-        run: npm install --prefix .ci-tools/typescript --no-audit --no-fund typescript@5.9.3
-
       - name: Install Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          # tools/android-shizuku compiles with source/target 21, and this job
-          # runs Gradle directly on the runner JDK, so 17 fails there with
-          # "invalid source release: 21".
-          java-version: "21"
+          java-version: "17"
 
       - name: Install FVM
         shell: pwsh
@@ -127,12 +116,6 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
           targets: aarch64-linux-android
-
-      - name: Install Emscripten for plugin WASM build
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: 4.0.10
-          actions-cache-folder: emsdk-cache
 
       - name: Prepare Android bindgen libclang
         shell: pwsh
@@ -180,7 +163,6 @@ jobs:
           "@ | Set-Content -Path (Join-Path $secretsDir "android-signing.properties") -Encoding utf8
 
       - name: Cache source-built Android V8
-        id: v8-cache
         uses: actions/cache@v4
         with:
           path: tools/release/work/android-v8
@@ -194,19 +176,6 @@ jobs:
             throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
           }
           python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile
-      # actions/cache saves only when the job succeeds, so a failure after the V8
-      # source build discarded hours of work and forced the next run to redo it.
-      # The directory self-validates via manifest.json (args.gn + SHA-256), so an
-      # incomplete write is rebuilt, not reused.
-      - name: Save source-built Android V8 cache
-        # Skip on a cache hit, and when nothing was produced.
-        # Only a complete artifact set carries manifest.json (args.gn + SHA-256);
-        # a half-written build tree must not be cached.
-        if: always() && steps.v8-cache.outputs.cache-hit != 'true' && hashFiles('tools/release/work/android-v8/*/*/manifest.json') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: tools/release/work/android-v8
-          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
 
       - name: Build and package Android module
         shell: pwsh

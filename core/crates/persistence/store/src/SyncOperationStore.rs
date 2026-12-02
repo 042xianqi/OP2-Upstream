@@ -367,12 +367,6 @@ struct StoredEncryptedSyncPayload {
 const ENCRYPTED_SYNC_PAYLOAD_FORMAT: &str = "operit.sync.encrypted_payload";
 
 static SYNC_MUTATION_REVISION: AtomicU64 = AtomicU64::new(0);
-/// Revision that advances only when the mutation touches a managed workspace
-/// file. Usage counters, chat rows and preferences synchronize through the same
-/// journal, but they never add, remove or rewrite a workspace entry, so a
-/// watcher that walks the filesystem must not wake for them. Counting them here
-/// keeps the filesystem scan bound to actual file work instead of request rate.
-static SYNC_WORKSPACE_MUTATION_REVISION: AtomicU64 = AtomicU64::new(0);
 static SYNC_MUTATION_LISTENER_ID: AtomicUsize = AtomicUsize::new(1);
 static SYNC_MUTATION_LISTENERS: OnceLock<Mutex<BTreeMap<usize, Arc<dyn Fn() + Send + Sync>>>> =
     OnceLock::new();
@@ -416,22 +410,7 @@ pub fn subscribeSyncMutations(
 /// Publishes that persistent synchronization work is ready for exchange.
 #[allow(non_snake_case)]
 pub(crate) fn publishSyncMutation() {
-    publishSyncMutationForDomains(&[]);
-}
-/// Publishes a mutation and, when any domain manages workspace files, also
-/// advances the workspace revision. Callers that already know their domains use
-/// this so a filesystem watcher can ignore journal traffic that cannot change a
-/// workspace entry. An empty domain list keeps the previous conservative
-/// behaviour and counts as workspace-affecting.
-pub(crate) fn publishSyncMutationForDomains(domains: &[&str]) {
     SYNC_MUTATION_REVISION.fetch_add(1, Ordering::AcqRel);
-    if domains.is_empty()
-        || domains.iter().any(|domain| {
-            *domain == crate::RuntimeFileSyncStore::RUNTIME_FILE_SYNC_DOMAIN
-        })
-    {
-        SYNC_WORKSPACE_MUTATION_REVISION.fetch_add(1, Ordering::AcqRel);
-    }
     let listeners = SYNC_MUTATION_LISTENERS
         .get_or_init(|| Mutex::new(BTreeMap::new()))
         .lock()
@@ -442,11 +421,6 @@ pub(crate) fn publishSyncMutationForDomains(domains: &[&str]) {
     for listener in listeners {
         listener();
     }
-}
-/// Returns the process-local revision of mutations that may change workspace files.
-#[allow(non_snake_case)]
-pub fn syncWorkspaceMutationRevision() -> u64 {
-    SYNC_WORKSPACE_MUTATION_REVISION.load(Ordering::Acquire)
 }
 
 #[derive(Clone)]
@@ -1867,13 +1841,6 @@ impl SyncOperationStore {
     }
 
     pub fn appendLocalOperation(&self, originDeviceId: &str, operation: NewSyncOperation) -> Result<SyncOperation, SyncOperationStoreError> {
-        self.appendLocalOperationAt(originDeviceId, operation, None)
-    }
-
-    /// Appends a local operation with an optional ordering timestamp override
-    /// (Unix milliseconds). Re-publishing pre-existing files after a Space join
-    /// passes their real modification time instead of the join time.
-    pub fn appendLocalOperationAt(&self, originDeviceId: &str, operation: NewSyncOperation, createdAt: Option<i64>) -> Result<SyncOperation, SyncOperationStoreError> {
         let control = beginControlWrite(&self.storageHost, &self.rootPath, operation.domain == NETWORK_CONTROL_SYNC_DOMAIN)?;
         let mut cached = lockSyncState(&self.sharedState.clock, "clock")?;
         let mut clock = self.loadCachedJson(&mut cached, &self.clockPath())?.clone();
@@ -1888,10 +1855,7 @@ impl SyncOperationStore {
                 // this journal already holds (received peer work included), so a device
                 // with a fast wall clock cannot win LWW forever. A normal local clock
                 // still wins whenever it is ahead of everything seen.
-                createdAt: match createdAt {
-                    Some(time) => time.max(journal.highest_business_time()?.saturating_add(1)),
-                    None => currentTimeMillis()?.max(journal.highest_business_time()?.saturating_add(1)),
-                }, schemaVersion: 1,
+                createdAt: currentTimeMillis()?.max(journal.highest_business_time()?.saturating_add(1)), schemaVersion: 1,
             };
             let stored = self.encodeOperationPayload(&op)?;
             journal.transaction(|tx| {
@@ -1909,9 +1873,10 @@ impl SyncOperationStore {
         drop(cached);
         self.recordAppliedOperation(&op)?;
         drop(control);
-        publishSyncMutationForDomains(&[op.domain.as_str()]);
+        publishSyncMutation();
         Ok(op)
     }
+
     pub fn appendOperations(&self, operations: &[SyncOperation]) -> Result<(), SyncOperationStoreError> {
         if operations.is_empty() { return Ok(()); }
         let control = beginControlWrite(&self.storageHost, &self.rootPath, operations.iter().any(|op| op.domain == NETWORK_CONTROL_SYNC_DOMAIN))?;
@@ -1931,10 +1896,10 @@ impl SyncOperationStore {
         cached.value = clock;
         drop(cached);
         drop(control);
-        let domains = operations.iter().map(|op| op.domain.as_str()).collect::<Vec<_>>();
-        publishSyncMutationForDomains(&domains);
+        publishSyncMutation();
         Ok(())
     }
+
     pub fn appendUnobservedOperation(&self, operation: &SyncOperation) -> Result<(), SyncOperationStoreError> {
         self.appendUnobservedOperations(std::slice::from_ref(operation))
     }
@@ -1945,8 +1910,7 @@ impl SyncOperationStore {
         self.storeOriginals(operations, false)?;
         if let Some(control) = &control { control.update(|model| model.append_journal(operations))?; }
         drop(control);
-        let domains = operations.iter().map(|op| op.domain.as_str()).collect::<Vec<_>>();
-        publishSyncMutationForDomains(&domains);
+        publishSyncMutation();
         Ok(())
     }
 

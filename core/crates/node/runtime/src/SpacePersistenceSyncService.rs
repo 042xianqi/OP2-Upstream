@@ -11,14 +11,14 @@ use operit_store::NetworkControlStore::NetworkControlStore;
 use operit_store::WorkspaceFileSyncStore::WorkspaceFileSyncStore;
 use operit_util::RuntimeStorageLayout::RUNTIME_SYNC_DIR_PATH;
 use operit_store::RuntimeFileSyncStore::{RuntimeFileSyncReference, RuntimeFileSyncStore};
-use operit_store::SyncOperationStore::{subscribeSyncMutations, syncMutationRevision, syncWorkspaceMutationRevision, SyncMutationSubscription, SyncOperation, SyncOperationKnowledge};
+use operit_store::SyncOperationStore::{subscribeSyncMutations, syncMutationRevision, SyncMutationSubscription, SyncOperation, SyncOperationKnowledge};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use operit_store::PreferencesDataStore::StateFlow;
-use crate::SpaceSyncProgress::{SpaceSyncProgress, SyncProgressTracker};
+use crate::SpaceSyncProgress::{SpaceSyncObservation, SpaceSyncProgress, SyncProgressTracker};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::CoreNodeRouter::{CoreNodeLocalRuntime, CoreNodeRouter};
@@ -49,21 +49,11 @@ const PEER_FULL_SYNC_BACKOFF_BASE_MS: i64 = 2_000;
 const PEER_FULL_SYNC_BACKOFF_MAX_MS: i64 = 60_000;
 /// Polls for app and external-editor changes without putting discovery on app writes.
 const WORKSPACE_SCAN_ACTIVE_INTERVAL_MS: u64 = 2_000;
-/// Bound idle polling for local edits. Unchanged files reuse metadata and blob
-/// references, so an idle workspace does not need a tight poll. A pass over a
-/// large workspace can itself take longer than the active interval, and a short
-/// ceiling then makes polling self-perpetuating: the next tick is already due
-/// when the previous pass finishes. The ceiling therefore has to be well above
-/// the cost of one pass, and inbound app writes still wake the scanner through
-/// the mutation listener rather than waiting for this poll.
-const WORKSPACE_SCAN_IDLE_INTERVAL_MS: u64 = 300_000;
+/// Bound idle polling for local edits. Unchanged files
+/// reuse metadata and blob references; the five-second ceiling leaves time to apply.
+const WORKSPACE_SCAN_IDLE_INTERVAL_MS: u64 = 5_000;
 const WORKSPACE_CHANGED: &str = "workspace_changed";
 const WORKSPACE_RETRY_POLL: &str = "workspace_retry_poll";
-/// Floor between two consecutive passes that are rescheduled by the pass itself.
-/// Without it a pass that observes its own writes restarts immediately and pins
-/// a core for as long as the app keeps writing. Keeping the pass separated from
-/// its successor also lets the platform schedule other work in between.
-const MIN_RESCHEDULE_GAP_MS: i64 = 30_000;
 
 /// Only verified exchange boundaries may become a caller's scheduling baseline.
 #[derive(Serialize, Deserialize)]
@@ -163,14 +153,6 @@ struct SpacePersistenceSyncState {
     peerChangesStop: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     synchronizationRequested: AtomicBool,
     synchronizationReasons: Mutex<BTreeSet<&'static str>>,
-    /// Last workspace-mutation revision this service already accounted for.
-    /// Journal traffic from other domains advances the shared revision but not
-    /// this one, so a wakeup that carries no file work can skip the tree walk.
-    lastWorkspaceRevision: AtomicU64,
-    /// Whether this service has performed its initial workspace scan. The first
-    /// pass always scans so a fresh start picks up edits made while the app was
-    /// closed; later passes scan only when the workspace revision moved.
-    workspaceScannedOnce: AtomicBool,
     workspaceScanStop: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     peerGates: Mutex<BTreeMap<String, PeerSyncGate>>,
     progress: SyncProgressTracker,
@@ -204,8 +186,6 @@ impl SpacePersistenceSyncService {
             peerChangesStop: Mutex::new(None),
             synchronizationRequested: AtomicBool::new(false),
             synchronizationReasons: Mutex::new(BTreeSet::new()),
-            lastWorkspaceRevision: AtomicU64::new(0),
-            workspaceScannedOnce: AtomicBool::new(false),
             workspaceScanStop: Mutex::new(None),
             peerGates: Mutex::new(BTreeMap::new()),
             progress: SyncProgressTracker::default(),
@@ -222,6 +202,14 @@ impl SpacePersistenceSyncService {
     /// Returns this peer's current visible coordinator session.
     pub(crate) fn peerProgress(&self, peer: &str) -> Option<SpaceSyncProgress> {
         self.state.progress.peer(peer)
+    }
+
+    /// Reads this endpoint's published progress for pairs that exclude the observer.
+    pub(crate) fn observedProgress(&self, observer: &str) -> Result<Vec<SpaceSyncObservation>, String> {
+        let space = self.state.spaceStore.space()?;
+        let local = self.state.nodeRouter.localNodeId();
+        Ok(self.state.progress.observations(&space.spaceId, &local, observer)
+            .into_iter().filter(|item| space.members.contains(&item.progress.peerNodeId)).collect())
     }
 
     /// Starts the unique change-triggered persistence synchronizer for this CoreNode.
@@ -1332,19 +1320,11 @@ impl SpacePersistenceSyncService {
                     service.state.synchronizationRequested.store(false, Ordering::Release);
                     let reasons = std::mem::take(&mut *service.state.synchronizationReasons.lock()
                         .unwrap_or_else(|error| error.into_inner()));
-                    let synchronizedRevision = syncMutationRevision();
-                    let workspaceRevision = syncWorkspaceMutationRevision();
-                    // A workspace tick has already scanned (and reported any failure), so it must
-                    // not scan again here. Every other wakeup scans only when the journal work
-                    // that woke it could actually have changed a workspace entry: usage counters
-                    // and chat rows share the same journal and would otherwise force a full tree
-                    // walk once per request.
-                    let scanWorkspace = !reasons.contains(WORKSPACE_CHANGED)
-                        && !reasons.contains(WORKSPACE_RETRY_POLL)
-                        && (!service.state.workspaceScannedOnce.swap(true, Ordering::AcqRel)
-                            || workspaceRevision != service.state.lastWorkspaceRevision.load(Ordering::Acquire));
-                    service.state.lastWorkspaceRevision.store(workspaceRevision, Ordering::Release);
+                    // A workspace tick has already scanned (and reported any failure).
+                    // Other wakeups keep the immediate scan before exchanging with peers.
+                    let scanWorkspace = !reasons.contains(WORKSPACE_CHANGED) && !reasons.contains(WORKSPACE_RETRY_POLL);
                     let reasons = reasons.into_iter().collect::<Vec<_>>().join(",");
+                    let synchronizedRevision = syncMutationRevision();
                     let syncStartedAt = currentTimeMillis();
                     let localNodeId = service.state.nodeRouter.localNodeId();
                     operit_util::AppLogger::AppLogger::v_with_level(
@@ -1389,21 +1369,6 @@ impl SpacePersistenceSyncService {
                         && (service.state.synchronizationRequested.load(Ordering::Acquire)
                             || syncMutationRevision() != synchronizedRevision)
                     {
-                        // A pass that discovered its own writes would otherwise
-                        // reschedule instantly and never let the device idle.
-                        // Hold the next pass back to a fixed floor so continuous
-                        // app activity is coalesced into one pass per window
-                        // instead of back-to-back passes.
-                        let elapsedMs = currentTimeMillis() - syncStartedAt;
-                        if elapsedMs < MIN_RESCHEDULE_GAP_MS {
-                            let remainingMs = (MIN_RESCHEDULE_GAP_MS - elapsedMs).max(0) as u64;
-                            let _ = defaultHostRuntimeTaskSchedulerHost()
-                                .waitForHostRuntimeDelay(remainingMs)
-                                .await;
-                            if !service.state.active.load(Ordering::Acquire) {
-                                return;
-                            }
-                        }
                         if let Err(error) = service.scheduleSynchronization("changes_during_pass") {
                             operit_util::AppLogger::AppLogger::e(
                                 "SpacePersistenceSyncService",

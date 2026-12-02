@@ -84,11 +84,6 @@ ARTIFACTS = ("librusty_v8.a", "src_binding.rs", "args.gn")
 def run(command, **kwargs):
     print("+ " + shlex.join(map(str, command)), file=sys.stderr, flush=True)
     kwargs.setdefault("check", True)
-    # Force UTF-8 decoding: on Windows the default codepage (cp1252) cannot
-    # decode cargo/rustc output and raises UnicodeDecodeError mid-build.
-    if kwargs.get("text") or kwargs.get("universal_newlines"):
-        kwargs.setdefault("encoding", "utf-8")
-        kwargs.setdefault("errors", "replace")
     return subprocess.run(list(map(str, command)), **kwargs)
 
 
@@ -351,7 +346,7 @@ def brew_prefix(formula):
         (str(p) for p in (Path("/opt/homebrew/bin/brew"), Path("/usr/local/bin/brew")) if p.is_file()), None)
     if not brew:
         return None
-    result = subprocess.run([brew, "--prefix", formula], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    result = subprocess.run([brew, "--prefix", formula], capture_output=True, text=True)
     return Path(result.stdout.strip()) if result.returncode == 0 else None
 
 

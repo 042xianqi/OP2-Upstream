@@ -13,16 +13,11 @@ val providerVersion = Properties().apply {
     layout.projectDirectory.file("version.properties").asFile.inputStream().use { load(it) }
 }
 
-// When built as part of the app build, the companion must adopt the same
-// applicationId prefix so a co-installed build (-PoperitApplicationId) gets a
-// companion signed by the same keystore yet installable next to the stock one.
-val operitApplicationIdPrefix = providers.gradleProperty("operitApplicationId").getOrElse("app.operit.yang")
-
 android {
     namespace = "app.operit.accessibility"
     compileSdk = 35
     defaultConfig {
-        applicationId = "$operitApplicationIdPrefix.accessibility"
+        applicationId = "app.operit.accessibility"
         minSdk = 26
         targetSdk = 35
         versionCode = providerVersion.getProperty("versionCode").toInt()

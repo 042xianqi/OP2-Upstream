@@ -2325,7 +2325,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsModelAddModelShort => 'Add';
 
   @override
-  String get settingsModelSyncModels => 'Sync models';
+  String get settingsModelAddFromList => 'Add from list';
+
+  @override
+  String get settingsModelAddManual => 'Add manually';
+
+  @override
+  String get settingsModelSyncModels => 'Sync all models';
 
   @override
   String get settingsModelSyncingModels => 'Syncing...';
@@ -3123,13 +3129,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsRuntimeConnectionDescription =>
       'Connection status for this device and its device space.';
-  @override
-  String get settingsRuntimeSpaceSyncSection => 'Space synchronization';
-  @override
-  String get settingsRuntimeSpaceSyncEnabled => 'Workspace file synchronization';
-  @override
-  String get settingsRuntimeSpaceSyncEnabledDescription =>
-      'Scans the workspace so file edits reach other devices. Off by default; turning it off keeps this device from walking the workspace tree in the background.';
 
   @override
   String get settingsRuntimeCurrentSpace => 'Current device space';
@@ -5445,6 +5444,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String deviceSpaceSyncCompleted(String device) {
     return 'Synced with $device';
   }
+
+  @override
+  String get deviceSpaceSyncOtherLinks => 'Other devices’ sync';
+
+  @override
+  String get deviceSpaceSyncFailed => 'Sync failed';
+
+  @override
+  String get deviceSpaceSyncRawError => 'Show original error';
 
   @override
   String get deviceSpaceSyncChecking => 'Checking for changes';

@@ -92,9 +92,7 @@ internal class AndroidAccessibilitySetup(private val activity: Activity) : Acces
     }
 
     private companion object {
-        // Resolved from the build so a co-installed variant targets its own
-        // companion instead of the stock app.operit.accessibility package.
-        private val PACKAGE = BuildConfig.OPERIT_ACCESSIBILITY_PACKAGE
-        private val SERVICE = ComponentName(PACKAGE, "$PACKAGE.UiAccessibilityService")
+        private const val PACKAGE = BuildConfig.OPERIT_ACCESSIBILITY_PACKAGE
+        private val SERVICE = ComponentName(PACKAGE, "app.operit.accessibility.UiAccessibilityService")
     }
 }

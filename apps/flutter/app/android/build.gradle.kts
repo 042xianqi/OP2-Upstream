@@ -1,24 +1,16 @@
-// See settings.gradle.kts: Aliyun mirrors are opt-in because a 502 disables the
-// repository and Gradle does not retry the canonical ones behind it.
-val useAliyunMaven = providers.gradleProperty("operitUseAliyunMaven").orNull == "true"
-
 allprojects {
     buildscript {
         repositories {
-            if (useAliyunMaven) {
-                maven { url = uri("https://maven.aliyun.com/repository/google") }
-                maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
-                maven { url = uri("https://maven.aliyun.com/repository/public") }
-            }
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
             google()
             mavenCentral()
         }
     }
     repositories {
-        if (useAliyunMaven) {
-            maven { url = uri("https://maven.aliyun.com/repository/google") }
-            maven { url = uri("https://maven.aliyun.com/repository/public") }
-        }
+        maven { url = uri("https://maven.aliyun.com/repository/google") }
+        maven { url = uri("https://maven.aliyun.com/repository/public") }
         maven { url = uri("https://jitpack.io") }
         google()
         mavenCentral()

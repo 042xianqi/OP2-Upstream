@@ -90,8 +90,6 @@ class AppNotificationService with WidgetsBindingObserver {
       case RuntimeHostInteractionKind.ttsSynthesis:
       case RuntimeHostInteractionKind.ttsPlayback:
       case RuntimeHostInteractionKind.localInference:
-      // Added upstream with the video capture flow; notifications never own it.
-      case RuntimeHostInteractionKind.systemVideoRead:
         throw StateError(
           'unexpected application notification kind: ${request.kind.name}',
         );

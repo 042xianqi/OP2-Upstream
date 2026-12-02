@@ -2243,7 +2243,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsModelAddModelShort => '添加';
 
   @override
-  String get settingsModelSyncModels => '同步模型';
+  String get settingsModelAddFromList => '从列表添加';
+
+  @override
+  String get settingsModelAddManual => '手动添加';
+
+  @override
+  String get settingsModelSyncModels => '同步全部';
 
   @override
   String get settingsModelSyncingModels => '同步中...';
@@ -2998,13 +3004,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsRuntimeConnectionDescription => '当前设备及其所在设备空间的连接状态。';
-  @override
-  String get settingsRuntimeSpaceSyncSection => '空间同步';
-  @override
-  String get settingsRuntimeSpaceSyncEnabled => '工作区文件同步';
-  @override
-  String get settingsRuntimeSpaceSyncEnabledDescription =>
-      '扫描工作区，让文件改动同步到其他设备。默认关闭；关闭后本机不会在后台遍历工作区目录。';
 
   @override
   String get settingsRuntimeCurrentSpace => '当前设备空间';
@@ -5231,6 +5230,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String deviceSpaceSyncCompleted(String device) {
     return '与 $device 同步完成';
   }
+
+  @override
+  String get deviceSpaceSyncOtherLinks => '其他设备的同步';
+
+  @override
+  String get deviceSpaceSyncFailed => '同步失败';
+
+  @override
+  String get deviceSpaceSyncRawError => '查看原始错误';
 
   @override
   String get deviceSpaceSyncChecking => '正在检查数据差异';
