@@ -44,6 +44,14 @@ void main() {
                   )
                   .first,
             );
+            if (owner == 'local') {
+              expect(find.text('离线设备 (1)'), findsOneWidget);
+              expect(find.byTooltip('windows-剑 · 离线'), findsNothing);
+              await tester.tap(find.text('离线设备 (1)'));
+              await tester.pumpAndSettle();
+            } else {
+              expect(find.textContaining('离线设备'), findsNothing);
+            }
             for (final device in _devices) {
               final executing = device.deviceId == owner;
               final status = <String>[
@@ -162,11 +170,15 @@ void main() {
       await tester.tap(find.byType(TopBarDynamicCapsule));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('离线设备 (1)'));
+      await tester.pumpAndSettle();
       await tester.tap(_deviceSemantics('windows-剑', '离线'));
       await tester.tap(_deviceSemantics('macos-arm64', '本机，当前执行设备，在线'));
       expect(bridge.switchCalls, isEmpty);
 
-      await tester.tap(find.text(_devices[2].deviceName));
+      await tester.tap(
+        _deviceSemantics(_devices[2].deviceName, '在线 · 2 跳中继'),
+      );
       await tester.pump();
       expect(bridge.switchCalls, hasLength(1));
       final request = bridge.switchCalls.single;
@@ -206,13 +218,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TopBarDynamicCapsule));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(_devices[2].deviceName));
+    await tester.tap(_deviceSemantics(_devices[2].deviceName, '在线 · 2 跳中继'));
     await tester.pumpAndSettle();
     expect(_selectedRow(_devices[1].deviceName), findsOneWidget);
     expect(find.textContaining('切换失败：'), findsOneWidget);
     expect(find.byType(M3LoadingIndicator), findsNothing);
     bridge.switchError = null;
-    await tester.tap(find.text(_devices[2].deviceName));
+    await tester.tap(_deviceSemantics(_devices[2].deviceName, '在线 · 2 跳中继'));
     await tester.pumpAndSettle();
     expect(_selectedRow(_devices[2].deviceName), findsOneWidget);
     expect(find.textContaining('切换失败：'), findsNothing);
@@ -227,7 +239,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TopBarDynamicCapsule));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(_devices[2].deviceName));
+    await tester.tap(_deviceSemantics(_devices[2].deviceName, '在线 · 2 跳中继'));
     await tester.pump();
     await tester.pumpWidget(_app(bridge, chatId: 'other-chat'));
     await tester.pumpAndSettle();
@@ -609,12 +621,12 @@ class _DeviceStatsBridge extends OperitRuntimeBridge {
       await switchGate?.future;
       if (switchError case final error?) throw error;
       owner = (request.args as Map)['targetNodeId'] as String;
-      return encodeCoreLink(<Object?>[0, status.toJson()]);
+      return encodeCoreLink({'Ok': status.toJson()});
     }
     if (request.methodName == 'compactChat') {
       compactCalls++;
       currentWindowSize = math.max(1000, currentWindowSize ~/ 4);
-      return encodeCoreLink(<Object?>[0, true]);
+      return encodeCoreLink({'Ok': true});
     }
     if (request.methodName == 'deviceSpaceTopology') {
       topologyCalls++;
@@ -644,7 +656,7 @@ class _DeviceStatsBridge extends OperitRuntimeBridge {
       ).toJson(),
       _ => throw StateError('Unexpected method: ${request.methodName}'),
     };
-    return encodeCoreLink(<Object?>[0, value]);
+    return encodeCoreLink({'Ok': value});
   }
 
   @override
