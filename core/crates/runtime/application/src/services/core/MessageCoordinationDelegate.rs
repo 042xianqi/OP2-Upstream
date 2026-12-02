@@ -947,21 +947,9 @@ impl MessageCoordinationDelegate {
             chatId: Some(chatId.clone()), executionParticipantId: Some(participantId),
             ..SendMessageOptions::new()
         }).await.map_err(|error| error.to_string())?;
-        // For a single participant, use the same persisted window as before-send.
-        // Rebuilding the stable window can include tools absent from the completed request.
-        // In a group, a single persisted window cannot represent all participants.
-        let window = if configuration.participants.len() == 1 {
-            self.chatHistoryDelegate
-                .chatHistoryManager
-                .loadChatHistory(chatId.clone())
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| format!("Chat does not exist: {chatId}"))?
-                .currentWindowSize
-        } else {
-            self.refreshStableContextWindow(
-                service, Some(chatId.clone()), None, Some(PromptFunctionType::CHAT), None, None,
-            ).await.ok_or_else(|| format!("Failed to refresh context after reply: {chatId}"))?
-        };
+        let window = self.refreshStableContextWindow(
+            service, Some(chatId.clone()), None, Some(PromptFunctionType::CHAT), None, None,
+        ).await.ok_or_else(|| format!("Failed to refresh context after reply: {chatId}"))?;
         let messages = self.chatHistoryDelegate.getRuntimeChatHistory(chatId.clone());
         for participant in &configuration.participants {
             let settings = self.messageProcessingDelegate.modelConfigManager.getResolvedModelConfig(
@@ -1185,17 +1173,13 @@ impl MessageCoordinationDelegate {
             workspaceFolders: self.chatHistoryDelegate.workspaceFolderPathsForChat(&chat),
             promptFunctionType: request.promptFunctionType.clone(),
         };
-        let summarySelection =
+        let summary =
             AIMessageManager::summarizeMemory(
-                enhancedAiService, messages, request.autoContinue, request.chatId.clone(), &request.configuration, summaryOptions, progress, request.trigger, onNonFatalError, true,
+                enhancedAiService, messages, request.autoContinue, request.chatId.clone(), &request.configuration, summaryOptions, progress, request.trigger, onNonFatalError,
             )
                 .await
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| "No valid conversation summary was generated".to_string())?;
-        let summary = summarySelection.message;
-        let summaryBeforeTimestamp = summarySelection
-            .insert_before_timestamp
-            .or(beforeTimestamp);
         if request.requireCurrentChat
             && self.chatHistoryDelegate.currentChatIdFlow.value().as_ref() != Some(&request.chatId)
         {
@@ -1203,7 +1187,7 @@ impl MessageCoordinationDelegate {
         }
         self.chatHistoryDelegate.addSummaryMessage(
             summary,
-            summaryBeforeTimestamp,
+            beforeTimestamp,
             afterTimestamp,
             Some(request.chatId.clone()),
         );
