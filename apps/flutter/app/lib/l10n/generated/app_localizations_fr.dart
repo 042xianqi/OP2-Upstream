@@ -6831,6 +6831,12 @@ class AppLocalizationsFr extends AppLocalizations {
   String get speechTtsProviders => 'Fournisseurs TTS';
 
   @override
+  String get ttsQuickVoiceAlreadyReady => 'La voix hors ligne est prête, lecture d'un exemple.';
+
+  @override
+  String get ttsQuickVoiceInstalled => 'Voix hors ligne installée, lecture d'un exemple.';
+
+  @override
   String get speechAddTtsProvider => 'Ajouter un fournisseur TTS';
 
   @override

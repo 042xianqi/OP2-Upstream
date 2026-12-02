@@ -3367,6 +3367,8 @@
   "speechTtsMissingId": "Impossible de lancer l’aperçu sans identifiant de configuration TTS",
   "speechTtsPreviewPlaying": "L’aperçu TTS a démarré",
   "speechTtsProviders": "Fournisseurs TTS",
+  "ttsQuickVoiceAlreadyReady": "La voix hors ligne est prête, lecture d'un exemple.",
+  "ttsQuickVoiceInstalled": "Voix hors ligne installée, lecture d'un exemple.",
   "speechAddTtsProvider": "Ajouter un fournisseur TTS",
   "speechSttCurrentCannotDelete": "La configuration STT active ne peut pas être supprimée",
   "speechDeleteSttProvider": "Supprimer le fournisseur STT",

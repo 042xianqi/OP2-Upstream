@@ -218,8 +218,11 @@ class _TtsProviderSectionState extends State<TtsProviderSection> {
         await _setCurrentTtsConfigId(existing.first.id);
         _reload();
         messenger.showSnackBar(
-          SnackBar(content: Text(l10n.speechTtsProviders)),
+          SnackBar(content: Text(l10n.ttsQuickVoiceAlreadyReady)),
         );
+        // Speak immediately so the button visibly does something even when the
+        // offline voice already existed.
+        await _testTtsConfig(existing.first);
         return;
       }
       await manager.createTtsConfig(config: config);
@@ -236,8 +239,16 @@ class _TtsProviderSectionState extends State<TtsProviderSection> {
       }
       _reload();
       messenger.showSnackBar(
-        SnackBar(content: Text(l10n.speechTtsProviders)),
+        SnackBar(content: Text(l10n.ttsQuickVoiceInstalled)),
       );
+      if (createdId != null && createdId.isNotEmpty) {
+        final created = (await manager.getAllTtsConfigs()).where(
+          (item) => item.id == createdId,
+        );
+        if (created.isNotEmpty) {
+          await _testTtsConfig(created.first);
+        }
+      }
     } catch (error) {
       messenger.showSnackBar(
         SnackBar(content: Text(l10n.speechLoadConfigFailed(error.toString()))),

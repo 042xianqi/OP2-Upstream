@@ -6665,6 +6665,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get speechTtsProviders => 'TTS providers';
 
   @override
+  String get ttsQuickVoiceAlreadyReady => 'Offline voice is ready, playing a sample.';
+
+  @override
+  String get ttsQuickVoiceInstalled => 'Offline voice installed, playing a sample.';
+
+  @override
   String get speechAddTtsProvider => 'Add TTS provider';
 
   @override
