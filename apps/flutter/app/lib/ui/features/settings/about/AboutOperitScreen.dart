@@ -596,7 +596,7 @@ class _KaiyangChangelog extends StatelessWidget {
   static const List<({String version, String date, List<String> items})> _entries =
       <({String version, String date, List<String> items})>[
     (
-      version: '2.0.0-yang0.1.6',
+      version: '2.0.0-yang0.1.5',
       date: '2026-12-02',
       items: <String>[
         '\u64a4\u9500\u63d2\u4ef6\u94a9\u5b50\u8d85\u65f6\u6539\u52a8\uff0c\u6062\u590d\u5b98\u65b9\u9ed8\u8ba4\u503c\uff0810 \u79d2\u8d85\u65f6\u3001\u4e0a\u9650 60 \u79d2\uff09',
