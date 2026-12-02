@@ -72,6 +72,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--build-name")
     parser.add_argument("--build-number")
     parser.add_argument("--enforce-lockfile", action="store_true")
+    # FORK: 包名覆盖。官方把 build.gradle 写死成 app.operit 并删了这个参数，
+    # 但 fork 需要与官方包并存，所以保留可覆盖能力。
+    parser.add_argument("--application-id")
     parser.add_argument("--skip-proxy-generation", action="store_true")
     parser.add_argument("--skip-signing", action="store_true")
     parser.add_argument(
@@ -156,6 +159,12 @@ def main() -> int:
         # Gradle project properties also arrive through ORG_GRADLE_PROJECT_*
         # environment variables, so the flutter CLI needs no extra flag.
         build_env = {"ORG_GRADLE_PROJECT_operitImpellerBackend": args.impeller_backend}
+    if args.application_id:
+        # FORK: same transport as operitImpellerBackend. build.gradle.kts reads
+        # providers.gradleProperty("operitApplicationId"), which Gradle fills
+        # from ORG_GRADLE_PROJECT_operitApplicationId.
+        build_env = build_env or {}
+        build_env["ORG_GRADLE_PROJECT_operitApplicationId"] = args.application_id
     run(command, cwd=FLUTTER_APP_DIR, env=build_env)
 
     apk_dir = FLUTTER_APP_DIR / "build" / "app" / "outputs" / "flutter-apk"
