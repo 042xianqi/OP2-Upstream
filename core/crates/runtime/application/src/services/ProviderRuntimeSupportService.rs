@@ -127,6 +127,21 @@ impl ChatConfigurationApi {
         request: &ChatConfigurationRequest,
         decode: fn(Value, &str) -> Result<T, String>,
     ) -> Option<T> {
+        // Serialize before borrowing the plugin: a serialization failure must not hold a
+        // borrow of `self.plugin`, because reporting it needs `self.toolHandler` too.
+        let request = match serde_json::to_value(request) {
+            Ok(request) => request,
+            Err(error) => {
+                // The caller passed a request the runtime cannot serialize; treat it
+                // exactly like a malformed plugin reply so the conversation keeps its
+                // owner and the next turn can retry instead of silently dropping it.
+                let owner = self.extensionOwner().to_string();
+                let message = error.to_string();
+                let context = self.toolHandler.getContext();
+                reportConfigurationFallback(&context, &owner, &message);
+                return None;
+            }
+        };
         let (owner, raw) = {
             let plugin = self.plugin.as_ref()?;
             let owner = plugin.owner.clone();
@@ -135,7 +150,7 @@ impl ChatConfigurationApi {
                 .invokeToolPkgPublicApiWithTimeoutMillis(
                     &plugin.owner,
                     method,
-                    serde_json::to_value(request).map_err(|error| error.to_string())?,
+                    request,
                     CONFIGURATION_TIMEOUT_MILLIS,
                 )
                 .await;
