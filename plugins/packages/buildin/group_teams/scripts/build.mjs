@@ -18,12 +18,20 @@ async function sources(directory) {
   return files.sort();
 }
 
-/** Bundles the provider entry; the engine owns async continuation compilation. */
-export async function bundleMain() {
+/**
+ * Bundles one entry file into a single CommonJS module.
+ *
+ * Compose screens must stay outside the main bundle: the host only accepts a
+ * registered `screen` that resolves to a function exported by a module it can
+ * load, and a screen inlined into `dist/main.js` is a local closure the host
+ * rejects with "requires an exported ToolPkg function reference".
+ */
+async function bundleEntry(entryPath, externals) {
   const result = await build({
     absWorkingDir: root,
-    entryPoints: [path.join(root, "src/main.ts")],
+    entryPoints: [path.join(root, entryPath)],
     bundle: true,
+    external: externals,
     format: "cjs",
     platform: "neutral",
     target: "es2020",
@@ -31,8 +39,22 @@ export async function bundleMain() {
     charset: "utf8",
     legalComments: "none",
   });
-  if (result.outputFiles.length !== 1) throw new Error("The package must have exactly one main bundle");
+  if (result.outputFiles.length !== 1) throw new Error(`Expected exactly one bundle for ${entryPath}`);
   return result.outputFiles[0].contents;
+}
+
+/** Bundles the provider entry; the engine owns async continuation compilation. */
+export async function bundleMain() {
+  return bundleEntry("src/main.ts", ["./ui/*.ui.js"]);
+}
+
+/** Bundles the Compose screens as separate loadable modules. */
+export async function bundleScreens() {
+  const bundles = {};
+  for (const entry of ["ui/home.ui"]) {
+    bundles[`dist/${entry}.js`] = await bundleEntry(`src/${entry}.ts`, []);
+  }
+  return bundles;
 }
 
 /** Compiles the tree logic for Node tests without pulling in the plugin host. */
@@ -52,9 +74,10 @@ export async function bundleTestTarget() {
   return result.outputFiles[0].contents;
 }
 
-/** Packages the exact current sources plus the executable main bundle. */
+/** Packages the exact current sources plus the executable bundles. */
 export async function buildPackage() {
   const main = await bundleMain();
+  const screens = await bundleScreens();
   const files = {};
   for (const name of ["manifest.json", "package.json", "tsconfig.json",
     ...await sources("src"), ...await sources("scripts"), ...await sources("resources")]) {
@@ -63,6 +86,13 @@ export async function buildPackage() {
   files["dist/main.js"] = new Uint8Array(main);
   await mkdir(path.join(root, "dist"), { recursive: true });
   await writeFile(path.join(root, "dist/main.js"), main);
+  // Screens are shipped as their own modules so the host can import the exported
+  // handler; inlining them into main.js makes registration fail at parse time.
+  for (const [name, bytes] of Object.entries(screens)) {
+    files[name] = new Uint8Array(bytes);
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), bytes);
+  }
   // A plugin with no static resources must not declare any, so the manifest is the
   // single source of truth for what the archive contains.
   const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
