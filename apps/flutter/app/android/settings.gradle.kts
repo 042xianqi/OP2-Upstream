@@ -11,9 +11,16 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
+        // Aliyun mirrors return 502/404 under load. Gradle disables a repository
+        // after such a failure and does not fall through to the next one, so
+        // listing them first broke CI even though google()/mavenCentral() were
+        // present. Keep them opt-in for restricted networks via
+        // -PoperitUseAliyunMaven=true, and default to the canonical repositories.
+        if (providers.gradleProperty("operitUseAliyunMaven").orNull == "true") {
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+            maven { url = uri("https://maven.aliyun.com/repository/public") }
+        }
         google()
         mavenCentral()
         gradlePluginPortal()

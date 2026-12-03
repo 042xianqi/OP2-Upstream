@@ -143,7 +143,11 @@ val selectedOperitRustTargets = selectedOperitRustTargets(operitRustTargets)
 val operitRuntime = providers.gradleProperty("operitRuntime").getOrElse("app")
 require(operitRuntime in setOf("app", "module")) { "Unsupported operitRuntime=$operitRuntime" }
 val operitExternalRuntime = operitRuntime == "module"
-// FORK: 包名可覆盖，默认 app.operit.yang（与官方 app.operit 共存）
+// Base applicationId. Override with -PoperitApplicationId=... to produce a
+// build that installs alongside the default one (different package -> no
+// signature conflict and no shared data). Namespace and Java class names are
+// deliberately left untouched: they define the smali/Binder contract, not the
+// install identity.
 val operitApplicationId = providers.gradleProperty("operitApplicationId").getOrElse("app.operit.yang")
 val operitModuleAndroid = layout.projectDirectory.dir("../../../../android-module/android")
 
@@ -175,19 +179,30 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (operitExternalRuntime) "$operitApplicationId.module" else operitApplicationId
+        val resolvedApplicationId = if (operitExternalRuntime) "$operitApplicationId.module" else operitApplicationId
+        applicationId = resolvedApplicationId
         manifestPlaceholders["operitAppLabel"] = if (operitExternalRuntime) "Operit2 (Module)" else "Operit2"
         manifestPlaceholders["operitShortcuts"] = if (operitExternalRuntime) "@xml/module_shortcuts" else "@xml/shortcuts"
-        manifestPlaceholders["operitAccessibilityPackage"] = "$operitApplicationId.accessibility"
-        buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$operitApplicationId.accessibility\"")
-        // FORK: res/xml/shortcuts.xml cannot use ${applicationId}; inject as string resource.
-        resValue("string", "operit_shortcut_target_package", operitApplicationId)
-        manifestPlaceholders["operitAccessibilityApplicationId"] = "$operitApplicationId.accessibility"
-        buildConfigField("String", "OPERIT_ACCESSIBILITY_APPLICATION_ID", "\"$operitApplicationId.accessibility\"")
-        buildConfigField("String", "OPERIT_ACCESSIBILITY_SERVICE_CLASS", "\"$operitApplicationId.accessibility.UiAutomationBinderService\"")
         buildConfigField("boolean", "OPERIT_EXTERNAL_RUNTIME", operitExternalRuntime.toString())
         buildConfigField("int", "OPERIT_ACCESSIBILITY_VERSION_CODE", accessibilityProviderVersion.getProperty("versionCode"))
         manifestPlaceholders["operitAppCoreEnabled"] = (!operitExternalRuntime).toString()
+        // res/xml/shortcuts.xml cannot use ${applicationId} (placeholders are only
+        // expanded in the manifest), so the rescue shortcut target is injected as
+        // a string resource.
+        resValue("string", "operit_shortcut_target_package", resolvedApplicationId)
+        // The accessibility companion is an independently installed APK that
+        // shares this build's keystore, so its permission name follows the same
+        // prefix. Both the manifest permission reference and the bind target
+        // must resolve to the companion that this build actually ships.
+        // Derived from operitApplicationId so -PoperitApplicationId=... keeps the
+        // pair consistent; debug/profile variants suffix ".debug" below.
+        val resolvedAccessibilityApplicationId = "$operitApplicationId.accessibility"
+        manifestPlaceholders["operitAccessibilityPackage"] = resolvedAccessibilityApplicationId
+        buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$resolvedAccessibilityApplicationId\"")
+        manifestPlaceholders["operitAccessibilityApplicationId"] = resolvedAccessibilityApplicationId
+        buildConfigField("String", "OPERIT_ACCESSIBILITY_APPLICATION_ID", "\"$resolvedAccessibilityApplicationId\"")
+        buildConfigField("String", "OPERIT_ACCESSIBILITY_SERVICE_CLASS", "\"$resolvedAccessibilityApplicationId.UiAutomationBinderService\"")
+
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -217,8 +232,12 @@ android {
                 ndk.abiFilters.addAll(selectedOperitRustTargets.map { it.abi })
             }
             if (name in setOf("debug", "profile")) {
-                manifestPlaceholders["operitAccessibilityPackage"] = "$operitApplicationId.accessibility.debug"
-                buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$operitApplicationId.accessibility.debug\"")
+                val debugAccessibilityPackage = "${operitApplicationId}.accessibility.debug"
+                manifestPlaceholders["operitAccessibilityPackage"] = debugAccessibilityPackage
+                manifestPlaceholders["operitAccessibilityApplicationId"] = debugAccessibilityPackage
+                buildConfigField("String", "OPERIT_ACCESSIBILITY_PACKAGE", "\"$debugAccessibilityPackage\"")
+                buildConfigField("String", "OPERIT_ACCESSIBILITY_APPLICATION_ID", "\"$debugAccessibilityPackage\"")
+                buildConfigField("String", "OPERIT_ACCESSIBILITY_SERVICE_CLASS", "\"$debugAccessibilityPackage.UiAutomationBinderService\"")
             }
         }
 
@@ -316,7 +335,6 @@ flutter {
 }
 
 dependencies {
-    // 16.0.1 bundles the OCR pipeline built for Android's 16 KB pages.
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.google.mlkit:text-recognition-japanese:16.0.1")

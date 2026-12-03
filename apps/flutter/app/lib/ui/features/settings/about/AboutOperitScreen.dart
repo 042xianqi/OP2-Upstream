@@ -1,6 +1,7 @@
 // ignore_for_file: file_names
 
 import 'package:flutter/material.dart';
+import 'dart:ui' as ui;
 import 'package:operit2/l10n/generated/app_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -28,54 +29,50 @@ class AboutOperitScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final updates = AppUpdateScope.maybeOf(context) ?? AppUpdateController.instance;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 720,
-                minHeight: constraints.maxHeight - 40,
+    final updates =
+        AppUpdateScope.maybeOf(context) ?? AppUpdateController.instance;
+    // A plain scroll view: the column is sized by its children alone, so there
+    // is no reason to measure the viewport and stretch the content out to full
+    // height (that left a large empty band under the brand plate).
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const _AboutHeader(),
+              const SizedBox(height: 24),
+              if (updates.enabled) ...<Widget>[
+                _AboutSection(
+                  title: l10n.aboutUpdateSection,
+                  child: const _AboutUpdateAction(),
+                ),
+                const SizedBox(height: 12),
+              ],
+              const _AboutSection(
+                title: 'KAIYANG \u66f4\u65b0\u65e5\u5fd7',
+                child: _KaiyangChangelogEntryRow(),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _AboutHeader(),
-                  SizedBox(height: 24),
-                  if (updates.enabled) ...[
-                    _AboutSection(title: l10n.aboutUpdateSection, child: _AboutUpdateAction()),
-                    SizedBox(height: 12),
-                  ],
-                  _AboutSection(
-                    title: operitAppDisplayName,
-                    child: Text(
-                      l10n.aboutAppDescription,
-                    ),
-                  ),
-                  SizedBox(height: 12),
-                  // FORK: 关于页只留一行入口，点进去是独立的更新日志页
-                  _AboutSection(
-                    title: 'KAIYANG 更新日志',
-                    child: const _KaiyangChangelogEntryRow(),
-                  ),
-                  SizedBox(height: 12),
-                  _ProjectLinksSection(),
-                  SizedBox(height: 12),
-                  _SupportSection(),
-                  SizedBox(height: 24),
-                  _CopyrightNotice(),
-                ],
+              const SizedBox(height: 12),
+              _AboutSection(
+                title: operitAppDisplayName,
+                child: Text(l10n.aboutAppDescription),
               ),
-            ),
+              const SizedBox(height: 12),
+              const _ProjectLinksSection(),
+              const SizedBox(height: 12),
+              const _SupportSection(),
+              const SizedBox(height: 24),
+              const _CopyrightNotice(),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
-
 class _AboutHeader extends StatefulWidget {
   /// Creates the application identity header.
   const _AboutHeader();
@@ -147,9 +144,15 @@ class _AboutHeaderState extends State<_AboutHeader> {
                 style: style?.copyWith(color: colorScheme.onSurfaceVariant),
               );
             }
-            return Text(
-              l10n.aboutVersion(snapshot.requireData),
-              style: style?.copyWith(color: colorScheme.onSurfaceVariant),
+            return Column(
+              children: <Widget>[
+                Text(
+                  l10n.aboutVersion(snapshot.requireData),
+                  style: style?.copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+                const _KaiyangBadge(),
+              ],
             );
           },
         ),
@@ -158,7 +161,128 @@ class _AboutHeaderState extends State<_AboutHeader> {
   }
 }
 
-/// Presents update discovery and progress as an ordinary settings row.
+/// Renders the KAIYANG build signature beneath the version line.
+///
+/// The plate is purely decorative, so it is a plain StatelessWidget: there is
+/// no animation to drive and nothing to dispose.
+class _KaiyangBadge extends StatelessWidget {
+  /// Creates the fork attribution plate shown under the version line.
+  const _KaiyangBadge();
+
+  /// Brand wordmark shown on the plate.
+  static const String _brand = 'KAIYANG';
+
+  /// Build flavour line under the wordmark.
+  static const String _tagline = 'CUSTOM BUILD';
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // IntrinsicWidth keeps the plate exactly as wide as its content. Without it
+    // a stretch-aligned parent would make the plate span the whole row and the
+    // lettering would look off centre.
+    return Center(
+      child: IntrinsicWidth(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                Color.alphaBlend(
+                  colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.10),
+                  colorScheme.surface,
+                ),
+                Color.alphaBlend(
+                  colorScheme.tertiary.withValues(alpha: isDark ? 0.22 : 0.10),
+                  colorScheme.surface,
+                ),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: colorScheme.primary.withValues(alpha: 0.35),
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: colorScheme.primary.withValues(
+                  alpha: isDark ? 0.22 : 0.12,
+                ),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(
+                    Icons.auto_awesome,
+                    size: 18,
+                    color: colorScheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    _brand,
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 5.0,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  _hairline(colorScheme, false),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(
+                      _tagline,
+                      style: textTheme.labelSmall?.copyWith(
+                        letterSpacing: 3.0,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  _hairline(colorScheme, true),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Thin gradient rule that fades away from the tagline text.
+  Widget _hairline(ColorScheme colorScheme, bool reversed) {
+    final faded = colorScheme.primary.withValues(alpha: 0.0);
+    final solid = colorScheme.primary.withValues(alpha: 0.55);
+    return Container(
+      width: 26,
+      height: 1,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: reversed ? <Color>[solid, faded] : <Color>[faded, solid],
+        ),
+      ),
+    );
+  }
+}
+
 class _AboutUpdateAction extends StatelessWidget {
   /// Creates the About-page update entry.
   const _AboutUpdateAction();
@@ -232,7 +356,7 @@ class _ProjectLinksSection extends StatelessWidget {
           _AboutActionRow(
             icon: Icons.code_outlined,
             title: l10n.aboutSource,
-            subtitle: 'github.com/AAswordman/Operit2',
+            subtitle: 'github.com/042xianqi/OP2-Upstream',
             onTap: () => _launchExternalUri(context, _projectUri),
           ),
           const Divider(height: 1),
@@ -464,6 +588,7 @@ Future<void> _showOpenSourceLicenses(BuildContext context) {
     },
   );
 }
+
 
 /// Single about-page entry that opens the full version history page.
 class _KaiyangChangelogEntryRow extends StatelessWidget {

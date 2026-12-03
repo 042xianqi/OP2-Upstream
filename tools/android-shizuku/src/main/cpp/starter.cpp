@@ -77,10 +77,7 @@ int main(int argc, char **argv) {
     // keep working. The value is still constrained: it must start with
     // app.operit and use only identifier characters, which prevents the lock
     // path below from being steered by an arbitrary caller-supplied string.
-    if (strncmp(manager, "app.operit", 10) != 0) {
-        dprintf(STDERR_FILENO, "Unsupported embedded service owner: %s\n", manager);
-        return 64;
-    }
+    if (strncmp(manager, "app.operit", 10) != 0) return 64;
     for (const char *c = manager; *c; ++c) {
         if (!isalnum((unsigned char) *c) && *c != '.' && *c != '_') return 64;
     }

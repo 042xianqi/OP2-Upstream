@@ -357,6 +357,23 @@ impl WorkspaceBackupManager {
         chatId: Option<&str>,
         snapshot: &WorkspaceTurnSnapshot,
     ) {
+        // A late finalize from an older turn (async cancel/revoke cleanup) must
+        // not overwrite a newer turn's snapshot: its after-state is captured at
+        // close time and can contain the newer turn's edits. Equal timestamps
+        // still write so finalize/restore can update the retained turn.
+        if let Some(existing) = self.loadTurnSnapshot(vfs, &snapshot.workspacePath, chatId) {
+            if existing.turnTimestamp > snapshot.turnTimestamp {
+                operit_util::AppLogger::AppLogger::v_with_level(
+                    "WorkspaceBackupManager",
+                    &format!(
+                        "skipping stale turn snapshot write: retained={} incoming={}",
+                        existing.turnTimestamp, snapshot.turnTimestamp
+                    ),
+                    operit_util::AppLogger::VERBOSE_LEVEL_2,
+                );
+                return;
+            }
+        }
         ensureDirectory(vfs, &self.chatBackupDir(&snapshot.workspacePath, chatId));
         let content =
             serde_json::to_string(snapshot).expect("WorkspaceTurnSnapshot must serialize");

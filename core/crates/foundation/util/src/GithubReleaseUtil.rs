@@ -10,9 +10,20 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering as CmpOrdering;
 
-const GITHUB_RELEASE_OWNER: &str = "AAswordman";
-const GITHUB_RELEASE_REPO: &str = "Operit2";
-const GITHUB_PATCH_REPO: &str = "Operit2-nightly";
+// Build-time override: set `OPERIT_RELEASE_OWNER` / `OPERIT_RELEASE_REPO` /
+// `OPERIT_PATCH_REPO` (e.g. via `option_env!`) to point OTA at a fork.
+const GITHUB_RELEASE_OWNER: &str = match option_env!("OPERIT_RELEASE_OWNER") {
+    Some(v) => v,
+    None => "AAswordman",
+};
+const GITHUB_RELEASE_REPO: &str = match option_env!("OPERIT_RELEASE_REPO") {
+    Some(v) => v,
+    None => "Operit2",
+};
+const GITHUB_PATCH_REPO: &str = match option_env!("OPERIT_PATCH_REPO") {
+    Some(v) => v,
+    None => "Operit2-nightly",
+};
 const GITHUB_RELEASE_PAGE_SIZE: usize = 30;
 const GITHUB_API_BASE: &str = "https://api.github.com";
 
@@ -869,7 +880,13 @@ fn selectLatestReleaseInfo(
         if release.draft {
             continue;
         }
-        let expectedAssetName = target.assetNameForVersion(&release.tag_name)?;
+        // A repository can hold unrelated releases (runtime sources, tooling
+        // bundles). Their tags are not semver, so a failing parse only means
+        // "this release is not an app update" and must skip, not abort the
+        // whole lookup: aborting would make the update check fail outright.
+        let Ok(expectedAssetName) = target.assetNameForVersion(&release.tag_name) else {
+            continue;
+        };
         let hasPackage = release
             .assets
             .iter()
@@ -881,8 +898,14 @@ fn selectLatestReleaseInfo(
         if !hasPackage && !hasManifest {
             continue;
         };
-        let parsed = parseVersion(&release.tag_name)?;
-        validateReleaseChannelMarker(&release, &parsed)?;
+        let Ok(parsed) = parseVersion(&release.tag_name) else {
+            continue;
+        };
+        // Misconfigured channel markers are also per-release: skip that release
+        // instead of discarding every other release in the list.
+        if validateReleaseChannelMarker(&release, &parsed).is_err() {
+            continue;
+        }
         if !channelAccepts(channel, channelForReleaseVersion(&parsed)) {
             continue;
         }
