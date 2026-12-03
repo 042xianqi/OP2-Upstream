@@ -1123,6 +1123,9 @@ impl StructuredToolCallBridge {
             let resultName = attr_value(&block.raw, "name");
             results.push(ToolResultRecord {
                 name: resultName,
+                call_id: attr_value(&block.raw, "call_id")
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty()),
                 content: block.body,
             });
             textContent = textContent.replace(&block.raw, "").trim().to_string();
