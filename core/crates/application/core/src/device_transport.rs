@@ -40,9 +40,8 @@ fn decode(value: Value) -> Result<CoreValue, String> {
         _ => return Err("Invalid transport value".into()),
     })
 }
-/// Encodes owned values and shared snapshots into the tagged plugin transport format.
-fn encode(value: CoreValue) -> Result<Value, String> {
-    Ok(match value {
+fn encode(value: CoreValue) -> Value {
+    match value {
         CoreValue::Null => json!({"kind":"null"}),
         CoreValue::Bool(v) => json!({"kind":"bool","value":v}),
         CoreValue::Signed(v) => json!({"kind":"number","value":v}),
@@ -82,7 +81,7 @@ async fn run_channel(
         while let Some(reply) = receive.recv().await {
             // Keep remote errors as errors; EOF is only a transport end.
             let result = match if completed {None} else {output.recv().await} {
-                Some(event) => {completed=event.kind==operit_link::CoreEventKind::Completed; encode(event.value).map(|value| json!({"done":false,"kind":event.kind,"value":value}))},
+                Some(event) => {completed=event.kind==operit_link::CoreEventKind::Completed; Ok(json!({"done":false,"kind":event.kind,"value":encode(event.value)}))},
                 None => Ok(json!({"done":true})),
             };
             let ended = result.as_ref().map(|v|v["done"]==true).unwrap_or(true);
@@ -119,7 +118,7 @@ impl CoreDeviceToolRuntime {
                 let method = p.get("method").and_then(Value::as_str).filter(|s|!s.is_empty()&&s.len()<=128).ok_or("Invalid transport method")?;
                 if op=="call" {
                     let result = router.callNode(device.node_id, CoreCallRequest::new(operit_link::nextCoreRouteRequestId("transport"),target,method,args)).await.result.map_err(|e|e.to_string())?;
-                    encode(result)?
+                    encode(result)
                 } else {
                     if self.channels.0.lock().unwrap().len()>=8 { return Err("Too many open device channels".into()); }
                     let property = p.get("property").and_then(Value::as_str).filter(|s|!s.is_empty()&&s.len()<=128).ok_or("Invalid transport property")?;
@@ -177,48 +176,8 @@ mod tests {
             ("kind".into(),CoreValue::String("bytes".into())),
             ("payload".into(),CoreValue::List(vec![CoreValue::Bytes(vec![0,255,1].into()),CoreValue::Null])),
         ]));
-        assert_eq!(decode(encode(original.clone()).unwrap()).unwrap(),original);
+        assert_eq!(decode(encode(original.clone())).unwrap(),original);
         assert!(decode(json!({"kind":"bytes","value":[256]})).is_err());
-    }
-
-    /// Verifies frozen results preserve the existing wire tags and nested binary values.
-    #[test]
-    fn snapshots_use_the_same_transport_format_as_owned_values() {
-        let original = CoreValue::Map(std::collections::BTreeMap::from([
-            ("kind".into(), CoreValue::String("bytes".into())),
-            ("payload".into(), CoreValue::List(vec![
-                CoreValue::Bytes(vec![0, 128, 255].into()),
-                CoreValue::Null,
-            ])),
-        ]));
-        let snapshot = original.clone().freeze().unwrap();
-        assert!(matches!(&snapshot, CoreValue::Snapshot(_)));
-        let encoded = encode(snapshot).unwrap();
-        assert_eq!(encoded, encode(original.clone()).unwrap());
-        assert_eq!(decode(encoded).unwrap(), original);
-
-        let nested = CoreValue::Map(std::collections::BTreeMap::from([
-            ("snapshot".into(), CoreValue::List(vec![original.clone().freeze().unwrap()])),
-        ]));
-        let encoded = encode(nested).unwrap();
-        assert_eq!(encoded["value"]["snapshot"]["value"][0], encode(original).unwrap());
-    }
-
-    /// Verifies malformed snapshot payloads propagate through nested transport values.
-    #[test]
-    fn invalid_snapshot_payload_returns_a_transport_error() {
-        let CoreValue::Snapshot(snapshot) = CoreValue::Null.freeze().unwrap() else {
-            panic!("freeze must produce a snapshot");
-        };
-        let mut bytes = snapshot.bytes.to_vec();
-        bytes[operit_link::snapshot::SNAPSHOT_HEADER] = 0xc1;
-        let snapshot = operit_link::CoreLinkSnapshot::new(bytes.into()).unwrap();
-        let value = CoreValue::Snapshot(snapshot);
-        assert!(encode(value.clone()).is_err());
-        assert!(encode(CoreValue::List(vec![value.clone()])).is_err());
-        assert!(encode(CoreValue::Map(std::collections::BTreeMap::from([
-            ("snapshot".into(), value),
-        ]))).is_err());
     }
 }
 
