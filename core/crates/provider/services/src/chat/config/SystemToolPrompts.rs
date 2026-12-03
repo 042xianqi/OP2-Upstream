@@ -829,7 +829,7 @@ fn basic_tools_en() -> SystemToolPromptCategory {
             ),
             tool(
                 "switch_core",
-                "Emit a target-device marker for another currently reachable device. This tool does not switch the runtime itself. Fails when the target is not a reachable device-space member. Accepts a device name, a user name, a unique ID prefix, or the exact ID from list_core_nodes.",
+                "Emit a target-device marker for another currently reachable device. The runtime prepares this chat's synced files on the target before moving execution after the turn; unavailable files abort the switch and preserve the current owner. External mounts remain on their source device. Fails when the target is not a reachable device-space member. Accepts a device name, a user name, a unique ID prefix, or the exact ID from list_core_nodes.",
                 vec![param(
                     "node_id",
                     "string",
@@ -878,7 +878,7 @@ fn basic_tools_cn() -> SystemToolPromptCategory {
             ),
             tool(
                 "switch_core",
-                "为当前设备空间内另一台当前可达的设备输出目标标记；此工具本身不会切换运行时。目标不是可达的空间成员时会返回失败。接受设备名、用户名、唯一 ID 前缀或 list_core_nodes 返回的完整 ID。",
+                "为当前设备空间内另一台当前可达的设备输出目标标记；本轮结束后，运行时先为目标设备下载当前聊天的同步文件，确认落盘后再切换执行；文件不可用则中止切换，保留原设备。外部挂载仍在来源设备。目标不是可达的空间成员时会返回失败。接受设备名、用户名、唯一 ID 前缀或 list_core_nodes 返回的完整 ID。",
                 vec![param("node_id", "string", "目标设备：list_core_nodes 返回的设备名或完整 ID，或唯一 ID 前缀", true, None)],
             ),
         ],
@@ -894,7 +894,7 @@ fn file_system_tools_en() -> SystemToolPromptCategory {
             param("limit", "integer", "Maximum lines to read. Output is capped at 2000 lines or 50 KiB.", false, None),
         ]),
         tool("write_file", "Write content to a file. Creates the file if it does not exist; overwrites it by default, or appends when append=true.", vec![param("path", "string", "VFS file path", true, None), param("content", "string", "file content", true, None), param("append", "boolean", "append instead of overwriting", false, Some("false"))]),
-        tool("edit_file", "Edit an existing file by replacing matched content with new content.", vec![param("path", "string", "VFS file path", true, None), param("old", "string", "the exact content to be matched and replaced", true, None), param("new", "string", "the new content to insert", true, None)]),
+        tool("edit_file", "Edit an existing file by replacing one uniquely matched text region.", vec![param("path", "string", "VFS file path", true, None), param("old", "string", "the exact content to be matched; include enough context to identify one location", true, None), param("new", "string", "replacement text; an empty string deletes the matched text", true, None)]),
         tool("delete_file", "Delete a file or directory.", vec![param("path", "string", "target VFS path", true, None), param("recursive", "boolean", "boolean", false, Some("false"))]),
         tool("make_directory", "Create a directory.", vec![param("path", "string", "VFS directory path", true, None), param("create_parents", "boolean", "boolean", false, Some("false"))]),
         tool("move_file", "Move or rename a file or directory.", vec![param("source", "string", "source VFS path", true, None), param("destination", "string", "destination VFS path", true, None)]),
@@ -915,7 +915,7 @@ fn file_system_tools_cn() -> SystemToolPromptCategory {
             param("limit", "integer", "最多读取的行数；输出上限为 2000 行或 50 KiB。", false, None),
         ]),
         tool("write_file", "写入文件内容。文件不存在则创建；默认全量覆写，append=true 时追加内容。", vec![param("path", "string", "VFS 文件路径", true, None), param("content", "string", "文件内容", true, None), param("append", "boolean", "追加内容而非覆写", false, Some("false"))]),
-        tool("edit_file", "精准编辑已存在文件，将匹配到的原始内容替换为新内容。", vec![param("path", "string", "VFS 文件路径", true, None), param("old", "string", "用于精确匹配的原始内容", true, None), param("new", "string", "要插入的新内容", true, None)]),
+        tool("edit_file", "精准编辑已存在文件，将唯一匹配的原始内容替换为新内容。", vec![param("path", "string", "VFS 文件路径", true, None), param("old", "string", "用于精确匹配的原始内容，需包含足够上下文以唯一定位", true, None), param("new", "string", "替换后的内容；空字符串表示删除匹配内容", true, None)]),
         tool("delete_file", "删除文件或目录。", vec![param("path", "string", "目标 VFS 路径", true, None), param("recursive", "boolean", "布尔值", false, Some("false"))]),
         tool("make_directory", "创建目录。", vec![param("path", "string", "VFS 目录路径", true, None), param("create_parents", "boolean", "布尔值", false, Some("false"))]),
         tool("move_file", "移动或重命名文件或目录。", vec![param("source", "string", "源 VFS 路径", true, None), param("destination", "string", "目标 VFS 路径", true, None)]),

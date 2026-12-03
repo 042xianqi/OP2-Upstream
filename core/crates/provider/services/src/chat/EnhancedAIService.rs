@@ -88,7 +88,6 @@ pub struct EnhancedAIService {
     pub init_scope: InitScopeMirror,
     pub init_mutex: InitMutexMirror,
     pub conversation_service: ConversationService,
-    pub file_binding_service: FileBindingServiceMirror,
     pub tool_handler: AIToolHandler,
     pub input_processing_state: MutableStateFlow<InputProcessingState>,
     pub request_window_estimate_flow: MutableStateFlow<Option<i64>>,
@@ -600,9 +599,6 @@ pub struct InitScopeMirror;
 pub struct InitMutexMirror;
 
 #[derive(Clone, Debug)]
-pub struct FileBindingServiceMirror;
-
-#[derive(Clone, Debug)]
 pub struct ApiPreferencesMirror;
 
 #[derive(Clone, Debug)]
@@ -771,7 +767,7 @@ impl SystemPromptComposer for RuntimeSystemPromptComposer {
             } else { None };
             let filesystem = context.runtimeStorageHost.as_ref().map(|_| context.vfs()).transpose()?;
             let qualified_folders = request.workspace_path.iter().chain(request.workspace_folders.iter())
-                .any(|path| operit_util::FileUtils::FileUtils::splitQualifiedVfsPath(path).is_some());
+                .any(|path| operit_vfs::VfsPath::splitNodePath(path).is_some());
             let local_node_id = if qualified_folders {
                 let storage = context.runtimeStorageHost.clone()
                     .ok_or("Runtime storage is required for workspace ownership")?;
@@ -878,7 +874,6 @@ impl EnhancedAIService {
             init_scope: InitScopeMirror,
             init_mutex: InitMutexMirror,
             conversation_service,
-            file_binding_service: FileBindingServiceMirror,
             tool_handler,
             input_processing_state: mutableStateFlow(InputProcessingState::Idle),
             request_window_estimate_flow: mutableStateFlow(None),
@@ -3533,7 +3528,6 @@ impl Clone for EnhancedAIService {
             init_scope: self.init_scope.clone(),
             init_mutex: self.init_mutex.clone(),
             conversation_service: self.conversation_service.clone(),
-            file_binding_service: self.file_binding_service.clone(),
             tool_handler: self.tool_handler.clone(),
             input_processing_state: self.input_processing_state.clone(),
             request_window_estimate_flow: self.request_window_estimate_flow.clone(),
@@ -4113,16 +4107,7 @@ fn value_to_btree_map(source: HashMap<String, Value>) -> BTreeMap<String, String
 fn normalize_workspace_prompt_paths(
     primary: Option<&str>, folders: &[String], local_node_id: Option<&str>,
 ) -> Result<(Option<String>, Vec<String>), String> {
-    let normalize = |path: &str| -> Result<String, String> {
-        match operit_util::FileUtils::FileUtils::splitQualifiedVfsPath(path) {
-            Some((owner, inner_path)) => {
-                let local_node_id = local_node_id.ok_or("Workspace ownership requires the current CoreNode identity")?;
-                if owner == local_node_id { operit_vfs::VfsPath::canonicalizeVfsPath(inner_path) }
-                else { Ok(path.trim().to_string()) }
-            }
-            None => operit_vfs::VfsPath::canonicalizeVfsPath(path),
-        }
-    };
+    let normalize = |path: &str| operit_vfs::VfsPath::addressOnNode(path, local_node_id);
     let primary = primary.filter(|path| !path.trim().is_empty()).map(normalize).transpose()?;
     let normalized_folders = folders.iter().filter(|path| !path.trim().is_empty())
         .map(|path| normalize(path)).collect::<Result<Vec<_>, _>>()?;
@@ -4177,7 +4162,7 @@ fn resolve_terminal_path_mappings(
     kinds.into_iter().flat_map(|kind| directories.iter().map(|path| {
         TerminalPathMapping {
             terminal: kind.terminal.clone(), terminal_type: kind.terminalType.clone(), vfs_path: (*path).into(),
-            path: match operit_util::FileUtils::FileUtils::splitQualifiedVfsPath(path) {
+            path: match operit_vfs::VfsPath::splitNodePath(path) {
                 Some((owner, _)) => Err(format!("Directory belongs to device '{owner}'; use switch_core before running terminal commands there")),
                 None => host.resolveWorkingDirectory(&kind.terminal, &kind.terminalType, path, &resolve_host)
                     .map_err(|error| error.to_string()),
@@ -4461,16 +4446,26 @@ mod workspace_path_tests {
         }
     }
 
+    #[test]
+    fn explicit_node_addresses_are_not_reinterpreted_as_local_files() {
+        let (primary, folders) = normalize_workspace_prompt_paths(
+            Some("core-source://operitapp/workspaces/main"),
+            &["core-source://operitapp/workspaces/main".into(), "core-source://virtual/local/project".into()],
+            Some("core-target")).unwrap();
+        assert_eq!(primary.as_deref(), Some("core-source://operitapp/workspaces/main"));
+        assert_eq!(folders, ["core-source://operitapp/workspaces/main", "core-source://virtual/local/project"]);
+    }
+
     /// Keeps other devices qualified and requires an explicit identity before stripping any owner.
     #[test]
     fn workspace_ownership_is_not_inferred_from_path_syntax() {
-        let remote = "core-remote://operitapp/workspaces/library";
+        let remote = "core-remote://virtual/local/library";
         let (primary, folders) = normalize_workspace_prompt_paths(Some("core-local://operitapp/workspaces/main"), &[
             remote.into(), "core-local://operitapp/workspaces/main".into(),
         ], Some("core-local")).unwrap();
         assert_eq!(primary.as_deref(), Some("/operitapp/workspaces/main"));
         assert_eq!(folders[0], remote);
-        assert!(normalize_workspace_prompt_paths(None, &[remote.into()], None).is_err());
+        assert_eq!(normalize_workspace_prompt_paths(None, &[remote.into()], None).unwrap().1, [remote]);
         let (primary, _) = normalize_workspace_prompt_paths(Some(remote), &[], Some("core-local")).unwrap();
         assert_eq!(primary.as_deref(), Some(remote));
     }

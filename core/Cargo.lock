@@ -1679,7 +1679,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "tokio",
  "tower-service",
  "tracing",
@@ -2990,7 +2990,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "similar",
  "thiserror 1.0.69",
  "tokio",
  "url",
@@ -3204,6 +3203,7 @@ dependencies = [
  "operit-host-native-storage",
  "operit-model",
  "operit-util",
+ "operit-vfs",
  "regex",
  "rusqlite",
  "serde",
@@ -3249,9 +3249,11 @@ dependencies = [
  "serde_bytes",
  "serde_json",
  "sha2",
+ "similar",
  "syn 2.0.117",
  "thiserror 1.0.69",
  "tokio",
+ "unicode-normalization",
  "url",
  "uuid",
  "zip",
@@ -4074,7 +4076,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
@@ -4111,7 +4113,7 @@ dependencies = [
  "cfg_aliases 0.2.1",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "tracing",
  "windows-sys 0.59.0",
 ]
@@ -5459,6 +5461,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6013,7 +6024,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
