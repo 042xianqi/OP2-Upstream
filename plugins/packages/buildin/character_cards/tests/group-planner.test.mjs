@@ -12,7 +12,29 @@ test("planner: exact rounds preserve explicit speaking order, skipped entries an
   assert.deepEqual(plain(planner.parseGroupResponsePlan('{"rounds":[[]]}', participants)), { rounds: [[]] });
   for (const invalid of ["not-json", '{"members":["role-a"]}', '{"rounds":[[{"id":"First named role","speak":true}]]}', '{"rounds":[[{"id":"role-a"}]]}',
     '{"rounds":[[{"id":"role-a","speak":"true"}]]}', '{"rounds":[[{"id":"role-a","speak":true,"rank":0}]]}', '{"rounds":[[{"id":"role-a","speak":true},{"id":"role-a","speak":false}]]}',
-    '{"rounds":[]}', JSON.stringify({ rounds: [[], [], [], [], [], []] }), "\x60\x60\x60json\n{\"rounds\":[[]]}\n\x60\x60\x60"]) assert.throws(() => planner.parseGroupResponsePlan(invalid, participants));
+    '{"rounds":[]}', "\x60\x60\x60json\n{\"rounds\":[[]]}\n\x60\x60\x60"]) assert.throws(() => planner.parseGroupResponsePlan(invalid, participants));
+});
+
+/** The speaking-round ceiling is configurable: the default admits more than the old five rounds, and the hard cap still rejects overflow. */
+test("planner: round ceiling is configurable up to the hard cap and still rejects overflow", () => {
+  assert.equal(planner.GROUP_PLAN_DEFAULT_ROUNDS, 8);
+  assert.equal(planner.GROUP_PLAN_MAX_ROUNDS, 20);
+  /** Builds one legal single-entry round repeated count times. */
+  const rounds = count => JSON.stringify({ rounds: Array.from({ length: count }, () => [{ id: "role-a", speak: true }]) });
+  // Default ceiling admits 8 rounds, which the previous five-round limit rejected.
+  assert.equal(plain(planner.parseGroupResponsePlan(rounds(8), participants)).rounds.length, 8);
+  // An explicit limit admits the deeper plans needed for nested team work.
+  assert.equal(plain(planner.parseGroupResponsePlan(rounds(12), participants, 12)).rounds.length, 12);
+  assert.equal(plain(planner.parseGroupResponsePlan(rounds(20), participants, 20)).rounds.length, 20);
+  // The default still rejects anything beyond its own ceiling, and the hard cap still binds.
+  assert.throws(() => planner.parseGroupResponsePlan(rounds(9), participants));
+  assert.throws(() => planner.parseGroupResponsePlan(rounds(21), participants, 21));
+  assert.throws(() => planner.parseGroupResponsePlan(rounds(21), participants, 20));
+  // Non-integer and out-of-range limits fail before any parsing work happens.
+  for (const bad of [0, -1, 21, 1.5, NaN, Infinity]) assert.throws(() => planner.parseGroupResponsePlan(rounds(1), participants, bad));
+  // The prompt states the actual limit so the planner model cannot exceed it by accident.
+  assert.ok(planner.buildPlannerPrompt(20).includes("最多 20 轮"));
+  assert.ok(planner.buildGroupPlannerPrompt(participants, "hi", 12).includes("最多 12 轮"));
 });
 
 /** Functional planning uses the real existing SDK method, with the original prompt and no speculative send API. */

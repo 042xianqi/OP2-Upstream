@@ -1,20 +1,40 @@
 import type { ChatDisplayParticipant } from "../api";
 import { requireId } from "../validation";
 
+/** Default speaking-round ceiling; callers may raise it up to GROUP_PLAN_MAX_ROUNDS. */
+export const GROUP_PLAN_DEFAULT_ROUNDS = 8;
+/** Absolute speaking-round ceiling that keeps a single planner reply bounded. */
+export const GROUP_PLAN_MAX_ROUNDS = 20;
+
+/** Requires a whole-number round limit inside the supported range. */
+export function normalizeRoundLimit(value: number | undefined): number {
+  if (value === undefined) return GROUP_PLAN_DEFAULT_ROUNDS;
+  if (!Number.isSafeInteger(value) || value < 1 || value > GROUP_PLAN_MAX_ROUNDS) {
+    throw new Error("Group plan round limit must be an integer between 1 and " + GROUP_PLAN_MAX_ROUNDS);
+  }
+  return value;
+}
+
 /** Preserves the formal multi-round functional planner prompt formerly provided by Core. */
-export const GROUP_ROLE_RESPONSE_PLANNER_PROMPT = "你是群聊角色发言规划器。只返回有效的 JSON。\n" +
-"任务：规划本轮的发言顺序。你可以规划多轮对话。\n" +
-"输出格式：\n" +
-'{"rounds":[[{"id":"<成员ID>","speak":true}],[{"id":"<成员ID2>","speak":true}]]}\n' +
-"规则：\n" +
-"- 每一轮（round）是一个数组，包含该轮应该发言的成员。\n" +
-"- 你可以规划多轮对话，让成员之间相互讨论。\n" +
-"- 对于简单回应，使用单轮，包含一个或多个成员。\n" +
-"- 对于讨论场景，使用多轮（例如：成员A发言，然后成员B回应，然后成员A再回复）。\n" +
-"- 你可以省略成员来跳过他们，或设置 speak=false。\n" +
-'- 如果没有人应该回应，返回 {"rounds":[[]]}。\n' +
-"- 只使用提供的成员 ID。\n" +
-"- 最多 5 轮，避免过度来回。";
+export function buildPlannerPrompt(roundLimit: number = GROUP_PLAN_DEFAULT_ROUNDS): string {
+  const limit = normalizeRoundLimit(roundLimit);
+  return "你是群聊角色发言规划器。只返回有效的 JSON。\n" +
+  "任务：规划本轮的发言顺序。你可以规划多轮对话。\n" +
+  "输出格式：\n" +
+  '{"rounds":[[{"id":"<成员ID>","speak":true}],[{"id":"<成员ID2>","speak":true}]]}\n' +
+  "规则：\n" +
+  "- 每一轮（round）是一个数组，包含该轮应该发言的成员。\n" +
+  "- 你可以规划多轮对话，让成员之间相互讨论。\n" +
+  "- 对于简单回应，使用单轮，包含一个或多个成员。\n" +
+  "- 对于讨论场景，使用多轮（例如：成员A发言，然后成员B回应，然后成员A再回复）。\n" +
+  "- 你可以省略成员来跳过他们，或设置 speak=false。\n" +
+  '- 如果没有人应该回应，返回 {"rounds":[[]]}。\n' +
+  "- 只使用提供的成员 ID。\n" +
+  "- 最多 " + limit + " 轮，避免过度来回。";
+}
+
+/** Preserves the historical constant for callers that read the default prompt directly. */
+export const GROUP_ROLE_RESPONSE_PLANNER_PROMPT = buildPlannerPrompt();
 
 /** Identifies a formal planner entry without inferring aliases from display names. */
 export interface GroupPlanEntry { id: string; speak: boolean }
@@ -34,14 +54,14 @@ function memberIds(participants: ChatDisplayParticipant[]): Set<string> {
 }
 
 /** Builds the original member-list and user-text protocol without adding guessed or default members. */
-export function buildGroupPlannerPrompt(participants: ChatDisplayParticipant[], userText: string): string {
+export function buildGroupPlannerPrompt(participants: ChatDisplayParticipant[], userText: string, roundLimit: number = GROUP_PLAN_DEFAULT_ROUNDS): string {
   memberIds(participants);
   if (typeof userText !== "string") throw new Error("Planner user text must be a string");
   const lines = participants.map(
     /** Publishes exactly the real ID and display name supplied by the plugin's ordered domain read. */
     participant => "- id: " + participant.id + ", name: " + participant.name,
   );
-  return GROUP_ROLE_RESPONSE_PLANNER_PROMPT + "\n成员列表：\n" + lines.join("\n") + "\n\n用户消息：\n" + userText;
+  return buildPlannerPrompt(roundLimit) + "\n成员列表：\n" + lines.join("\n") + "\n\n用户消息：\n" + userText;
 }
 
 /** Requires a JSON object with the exact fields of the declared formal planner protocol. */
@@ -56,9 +76,10 @@ function object(value: unknown, keys: string[], path: string): Record<string, un
 }
 
 /** Parses the single formal plan and rejects malformed output rather than selecting an automatic response order. */
-export function parseGroupResponsePlan(raw: string, participants: ChatDisplayParticipant[]): GroupResponsePlan {
+export function parseGroupResponsePlan(raw: string, participants: ChatDisplayParticipant[], roundLimit: number = GROUP_PLAN_DEFAULT_ROUNDS): GroupResponsePlan {
+  const limit = normalizeRoundLimit(roundLimit);
   const ids = memberIds(participants), value: unknown = JSON.parse(raw), root = object(value, ["rounds"], "group plan");
-  if (!Array.isArray(root.rounds) || root.rounds.length === 0 || root.rounds.length > 5) throw new Error("Group plan requires one to five explicit rounds");
+  if (!Array.isArray(root.rounds) || root.rounds.length === 0 || root.rounds.length > limit) throw new Error("Group plan requires one to " + limit + " explicit rounds");
   const rounds: GroupPlanEntry[][] = [];
   for (let roundIndex = 0; roundIndex < root.rounds.length; roundIndex++) {
     const source: unknown = root.rounds[roundIndex];
@@ -77,9 +98,10 @@ export function parseGroupResponsePlan(raw: string, participants: ChatDisplayPar
 }
 
 /** Calls the existing functional AI SDK directly and preserves the original model or parse failure without retry. */
-export async function planGroupResponse(participants: ChatDisplayParticipant[], userText: string): Promise<GroupResponsePlan> {
-  const content = buildGroupPlannerPrompt(participants, userText);
+export async function planGroupResponse(participants: ChatDisplayParticipant[], userText: string, roundLimit: number = GROUP_PLAN_DEFAULT_ROUNDS): Promise<GroupResponsePlan> {
+  const limit = normalizeRoundLimit(roundLimit);
+  const content = buildGroupPlannerPrompt(participants, userText, limit);
   const result = await Tools.Chat.call({ functionType: "ROLE_RESPONSE_PLANNER", turns: [{ kind: "user", content }], recordTokenUsage: true, enableThinking: false });
   if (typeof result.text !== "string") throw new Error("Group planner AI result has no real assistant text");
-  return parseGroupResponsePlan(result.text, participants);
+  return parseGroupResponsePlan(result.text, participants, limit);
 }

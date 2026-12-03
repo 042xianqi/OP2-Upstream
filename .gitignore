@@ -139,6 +139,7 @@ coverage.out
 node_modules/
 **/node_modules/
 **/dist/
+**/.test-dist/
 **/.turbo/
 **/.vite/
 **/.rollup.cache/

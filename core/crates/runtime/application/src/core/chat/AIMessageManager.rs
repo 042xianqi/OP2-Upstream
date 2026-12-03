@@ -209,6 +209,11 @@ pub fn logMessageTiming(stage: &str, startTimeMs: MessageTiming, details: Option
 
 impl AIMessageManager {
     /// Records execution ownership and the assistant's display identity separately.
+    ///
+    /// `host.chat.identity` is display metadata consumed by the renderer; the
+    /// resolved model id is a legitimate label there for ordinary model
+    /// conversations. Keep it untouched. What must never hold a model id is the
+    /// participant record written below, which is what history consumers resolve.
     pub fn applyConfigurationIdentity(message: &mut ChatMessage, configuration: &ChatConfigurationResult) {
         if message.sender == "ai" {
             message.pluginExtensions.insert(

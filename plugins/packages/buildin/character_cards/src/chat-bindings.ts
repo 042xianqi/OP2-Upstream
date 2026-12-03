@@ -29,13 +29,28 @@ export function requireChatSelection(selection: string, cards: Card[], groups: G
 
 /** Treats absent role associations as model-only without changing their persisted identities. */
 export function resolveChatSelection(selection: string | null, cards: readonly Card[], groups: readonly Group[]): string {
+  // A conversation that never bound a role stays model-only. This is the initial
+  // state of a brand new chat, not a downgrade of an existing selection.
   if (selection === null) return "model:chat";
   const parsed = parseChatSelection(selection);
   if (parsed.kind === "model") return selection;
-  if (!(parsed.kind === "card" ? cards : groups).some(record => record.id === parsed.id)) return "model:chat";
+  // From here on the conversation *did* bind a role. Silently rewriting it to
+  // "model:chat" made the assistant write the raw model id into the message
+  // author field and then fail to read that history back, so an unusable
+  // binding is reported instead of being replaced behind the user's back.
+  const recordKind = parsed.kind === "card" ? "角色卡" : "角色组";
+  if (!(parsed.kind === "card" ? cards : groups).some(record => record.id === parsed.id)) {
+    throw new Error(`本会话绑定的${recordKind}已被删除（${parsed.id}），请在输入框重新选择角色`);
+  }
   if (parsed.kind === "group") {
     const group = groups.find(record => record.id === parsed.id)!;
-    if (group.members.length === 0 || group.members.some(member => !cards.some(card => card.id === member.characterCardId))) return "model:chat";
+    if (group.members.length === 0) {
+      throw new Error(`本会话绑定的角色组「${group.name}」没有成员，请先添加成员`);
+    }
+    const missing = group.members.filter(member => !cards.some(card => card.id === member.characterCardId));
+    if (missing.length > 0) {
+      throw new Error(`本会话绑定的角色组「${group.name}」有 ${missing.length} 位成员已被删除，请修复后再使用`);
+    }
   }
   requireChatSelection(selection, [...cards], [...groups]);
   return selection;

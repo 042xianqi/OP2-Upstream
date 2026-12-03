@@ -48,6 +48,7 @@ use operit_providers::chat::EnhancedAIService::{
 };
 use operit_providers::chat::TurnTokenUsage::{TurnTokenSnapshot, TurnTokenUsage};
 use operit_providers::runtime_support::ChatConfigurationResult;
+use crate::services::ProviderRuntimeSupportService::MODEL_CONFIGURATION_OWNER;
 use operit_tools::tools::AIToolHandler::AIToolHandler;
 use operit_plugin_sdk::js_sdk::results::{ChatCommittedMessage, JsOptional, MessageSendOutcome, MessageSendResultData, MessageSendStatus};
 use tokio::sync::oneshot;
@@ -2127,7 +2128,12 @@ impl MessageProcessingDelegate {
             });
         }
 
-        let participantName = configuration.profile.name.clone();
+        // A characterless model conversation must not persist the resolved model id as
+        // the author name: history rows would then be indistinguishable from a
+        // character whose name happens to be a model id, and any consumer that
+        // resolves the author by participant name fails on the whole conversation.
+        // Keep the author empty and let the UI fall back to its model label.
+        let participantName = participantRoleName(&configuration);
         let requestMessageContent = finalMessageContent;
         let summaryContextBase = {
             let mut source = request.chatHistory.clone();
@@ -3888,4 +3894,19 @@ impl Default for MessageProcessingDelegate {
             ModelConfigManager::withStorage(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost()),
         )
     }
+}
+
+/// Resolves the author name to persist on an assistant message.
+///
+/// Only a real character supplies an author name. An ordinary model conversation
+/// resolves its participant to the provider's model id, which is an execution
+/// label, not a character: persisting it as `roleName` produced history rows that
+/// render as a fake participant and break any consumer that resolves the author by
+/// name. Those conversations keep an empty author and rely on the existing
+/// model/provider label fallback.
+fn participantRoleName(configuration: &ChatConfigurationResult) -> String {
+    if configuration.extensionOwner == MODEL_CONFIGURATION_OWNER {
+        return String::new();
+    }
+    configuration.profile.name.trim().to_string()
 }

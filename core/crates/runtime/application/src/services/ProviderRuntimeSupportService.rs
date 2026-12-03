@@ -127,8 +127,9 @@ impl ChatConfigurationApi {
         request: &ChatConfigurationRequest,
         decode: fn(Value, &str) -> Result<T, String>,
     ) -> Option<T> {
-        let plugin = self.plugin.as_ref()?;
-        let result = async {
+        let (owner, raw) = {
+            let plugin = self.plugin.as_ref()?;
+            let owner = plugin.owner.clone();
             let raw = plugin
                 .manager
                 .invokeToolPkgPublicApiWithTimeoutMillis(
@@ -137,19 +138,25 @@ impl ChatConfigurationApi {
                     serde_json::to_value(request).map_err(|error| error.to_string())?,
                     CONFIGURATION_TIMEOUT_MILLIS,
                 )
-                .await?;
-            decode(raw, &plugin.owner)
-        }
-        .await;
+                .await;
+            (owner, raw)
+        };
+        let result = raw.and_then(|value| decode(value, &owner));
         match result {
             Ok(configuration) => Some(configuration),
             Err(error) => {
-                self.disablePlugin(&error);
+                // A timeout or one malformed reply must not permanently detach the
+                // conversation from its character/group plugin: doing so silently
+                // downgraded the turn to the plain model profile, which then wrote
+                // the raw model id into the message author field. Report the failure
+                // and keep the plugin installed so the next turn can recover.
+                reportConfigurationFallback(&self.toolHandler.getContext(), &owner, &error);
                 None
             }
         }
     }
 
+    #[allow(dead_code)]
     fn disablePlugin(&mut self, error: &str) {
         if let Some(plugin) = self.plugin.take() {
             reportConfigurationFallback(&self.toolHandler.getContext(), &plugin.owner, error);
@@ -347,7 +354,12 @@ fn nativeModelExecution(profile: ChatParticipantProfile) -> Result<ChatConfigura
 }
 
 /// Bounds configuration scripts using the engine deadline, which also interrupts synchronous JavaScript.
-const CONFIGURATION_TIMEOUT_MILLIS: u64 = 10_000;
+/// Deadline for one plugin `chat.configuration.resolve` call.
+///
+/// Ten seconds was shorter than a cold group-plugin start on a loaded device: the
+/// timeout fired, the plugin was dropped, and the turn silently ran as the plain
+/// model profile. Thirty seconds keeps a slow first call inside the same turn.
+const CONFIGURATION_TIMEOUT_MILLIS: u64 = 30_000;
 
 /// Reports plugin failure independently of the send result; a broken notification host cannot abort fallback.
 fn reportConfigurationFallback(context: &operit_host_api::HostManager::HostManager, owner: &str, error: &str) {
@@ -415,11 +427,26 @@ fn selectChatConfigurationOwner(mut candidates: Vec<String>) -> Result<String, S
         0 => Ok(MODEL_CONFIGURATION_OWNER.to_string()),
         1 => Ok(candidates.remove(0)),
         _ => {
+            // Two plugins shipping `chat.configuration.resolve` used to fail the whole
+            // selection, which left `plugin = None` for the entire process and made
+            // every conversation fall back to the plain model profile — the exact path
+            // that wrote a model id into the message author field. Pick one
+            // deterministically instead: sorted-first wins, and the collision is
+            // reported so the user can disable the extra package.
             candidates.sort();
-            Err(format!(
-                "Duplicate chat.configuration.resolve registrations: {}",
-                candidates.join(", ")
-            ))
+            candidates.dedup();
+            let chosen = candidates.remove(0);
+            if candidates.is_empty() {
+                return Ok(chosen);
+            }
+            operit_util::AppLogger::AppLogger::w(
+                "ChatConfigurationOwner",
+                &format!(
+                    "多个插件都注册了 chat.configuration.resolve，已选用「{chosen}」，忽略：{}",
+                    candidates.join("、")
+                ),
+            );
+            Ok(chosen)
         }
     }
 }
@@ -940,17 +967,27 @@ mod chat_configuration_contract_tests {
         );
     }
 
-    /// Allows standalone model operation and preserves duplicate registration errors.
+    /// Allows standalone model operation and resolves duplicate registrations deterministically.
     #[test]
-    fn supports_no_plugin_and_rejects_duplicate_owners() {
+    fn supports_no_plugin_and_resolves_duplicate_owners() {
         assert_eq!(
             selectChatConfigurationOwner(Vec::new()).unwrap(),
             MODEL_CONFIGURATION_OWNER
         );
+        // A duplicate registration used to fail the whole selection and leave the
+        // process on the plain model profile for good. It must now pick one owner
+        // instead, deterministically, so the same set always resolves the same way.
         assert_eq!(
-            selectChatConfigurationOwner(vec!["owner-a".into(), "owner-b".into()]).unwrap_err(),
-            "Duplicate chat.configuration.resolve registrations: owner-a, owner-b"
+            selectChatConfigurationOwner(vec!["owner-b".into(), "owner-a".into()]).unwrap(),
+            "owner-a"
         );
+        // The same owner registered twice collapses to that owner, not a fake conflict.
+        assert_eq!(
+            selectChatConfigurationOwner(vec!["owner-a".into(), "owner-a".into()]).unwrap(),
+            "owner-a"
+        );
+        // A plugin still cannot impersonate the native model owner.
+        assert!(selectChatConfigurationOwner(vec![MODEL_CONFIGURATION_OWNER.into()]).is_err());
     }
 
     /// Verifies that an ordinary model execution context is valid without any plugin declaration or datastore.

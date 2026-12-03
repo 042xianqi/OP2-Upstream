@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "toolpkg_id": "com.operit.group_teams",
+  "version": "0.1.0",
+  "api_version": "2.0.0",
+  "main": "dist/main.js",
+  "public_api": "src/api.ts",
+  "display_name": { "zh": "群组团队", "en": "Group teams" },
+  "description": {
+    "zh": "把角色组做成可嵌套的团队：大群管小群，群里有主控、有层级、有派单。",
+    "en": "Nested teams built on character groups: a big group can own small work groups, with a lead, hierarchy and task dispatch."
+  },
+  "logo": "package_logo",
+  "enabled_by_default": false,
+  "resources": [
+    {
+      "key": "package_logo",
+      "path": "resources/logo.svg",
+      "mime": "image/svg+xml"
+    }
+  ],
+  "installation_scope": "space"
+}
