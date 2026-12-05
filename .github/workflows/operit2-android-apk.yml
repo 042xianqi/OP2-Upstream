@@ -208,13 +208,22 @@ jobs:
               yes | sdkmanager --install "cmake;3.22.1" >/dev/null 2>&1 || true
             fi
           fi
+          if [ ! -x "$SDK_CMAKE" ]; then
+            # A CMAKE env var does not survive the flutter -> gradle -> cargo
+            # process chain, so cmake-rs keeps resolving the SDK copy and dies
+            # with a bare "No such file or directory". Materialise a working
+            # binary at the exact path cmake-rs probes instead.
+            SYS_CMAKE="$(command -v cmake)"
+            echo "Provisioning SDK cmake path from: $SYS_CMAKE"
+            sudo mkdir -p "$(dirname "$SDK_CMAKE")"
+            sudo ln -sf "$SYS_CMAKE" "$SDK_CMAKE"
+          fi
           if [ -x "$SDK_CMAKE" ]; then
             echo "Using Android SDK cmake: $SDK_CMAKE"
             "$SDK_CMAKE" --version | head -n 1
           else
-            SYS_CMAKE="$(command -v cmake)"
-            echo "Falling back to system cmake: $SYS_CMAKE"
-            echo "CMAKE=$SYS_CMAKE" >> "$GITHUB_ENV"
+            echo "ERROR: cmake is still unavailable at $SDK_CMAKE" >&2
+            exit 1
           fi
 
       - name: Install Emscripten for plugin WASM build
