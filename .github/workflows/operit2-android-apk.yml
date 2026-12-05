@@ -195,6 +195,27 @@ jobs:
             sudo apt-get install -y cmake
           fi
           cmake --version
+          # The cargo `cmake` crate probes $ANDROID_SDK_ROOT/cmake/3.22.1 first.
+          # On this runner that directory can exist while bin/cmake does not,
+          # which makes operit-host-local-inference's build script fail with a
+          # bare "No such file or directory". Install the SDK copy when it is
+          # missing, and otherwise pin CMAKE to the working system binary.
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDK_CMAKE="$SDK_ROOT/cmake/3.22.1/bin/cmake"
+          if [ ! -x "$SDK_CMAKE" ]; then
+            echo "Android SDK cmake missing at $SDK_CMAKE; trying sdkmanager"
+            if command -v sdkmanager >/dev/null 2>&1; then
+              yes | sdkmanager --install "cmake;3.22.1" >/dev/null 2>&1 || true
+            fi
+          fi
+          if [ -x "$SDK_CMAKE" ]; then
+            echo "Using Android SDK cmake: $SDK_CMAKE"
+            "$SDK_CMAKE" --version | head -n 1
+          else
+            SYS_CMAKE="$(command -v cmake)"
+            echo "Falling back to system cmake: $SYS_CMAKE"
+            echo "CMAKE=$SYS_CMAKE" >> "$GITHUB_ENV"
+          fi
 
       - name: Install Emscripten for plugin WASM build
         uses: mymindstorm/setup-emsdk@v14
