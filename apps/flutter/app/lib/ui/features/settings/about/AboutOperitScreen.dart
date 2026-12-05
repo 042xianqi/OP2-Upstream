@@ -15,9 +15,9 @@ import '../../update/AppUpdateBadge.dart';
 import '../../update/AppUpdateDialog.dart';
 import 'KaiyangChangelogScreen.dart';
 
-final Uri _projectUri = Uri.parse('https://github.com/042xianqi/OP2-Upstream');
+final Uri _projectUri = Uri.parse('https://github.com/AAswordman/Operit2');
 final Uri _documentationUri = Uri.parse(
-  'https://github.com/042xianqi/OP2-Upstream#readme',
+  'https://github.com/AAswordman/Operit2#readme',
 );
 final Uri _contactUri = Uri.parse('mailto:aaswordsman@foxmail.com');
 
@@ -464,8 +464,6 @@ Future<void> _showOpenSourceLicenses(BuildContext context) {
   );
 }
 
-
-/// Single about-page entry that opens the full version history page.
 class _KaiyangChangelogEntryRow extends StatelessWidget {
   const _KaiyangChangelogEntryRow();
 
