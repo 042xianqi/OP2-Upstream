@@ -13,10 +13,11 @@ import '../../../../core/update/AppUpdateController.dart';
 import '../../../../core/update/AppUpdateModels.dart';
 import '../../update/AppUpdateBadge.dart';
 import '../../update/AppUpdateDialog.dart';
+import 'KaiyangChangelogScreen.dart';
 
-final Uri _projectUri = Uri.parse('https://github.com/AAswordman/Operit2');
+final Uri _projectUri = Uri.parse('https://github.com/042xianqi/OP2-Upstream');
 final Uri _documentationUri = Uri.parse(
-  'https://github.com/AAswordman/Operit2#readme',
+  'https://github.com/042xianqi/OP2-Upstream#readme',
 );
 final Uri _contactUri = Uri.parse('mailto:aaswordsman@foxmail.com');
 
@@ -47,6 +48,11 @@ class AboutOperitScreen extends StatelessWidget {
                     _AboutSection(title: l10n.aboutUpdateSection, child: _AboutUpdateAction()),
                     SizedBox(height: 12),
                   ],
+                  const _AboutSection(
+                    title: 'KAIYANG \u66f4\u65b0\u65e5\u5fd7',
+                    child: _KaiyangChangelogEntryRow(),
+                  ),
+                  const SizedBox(height: 12),
                   _AboutSection(
                     title: operitAppDisplayName,
                     child: Text(
@@ -456,4 +462,31 @@ Future<void> _showOpenSourceLicenses(BuildContext context) {
       );
     },
   );
+}
+
+
+/// Single about-page entry that opens the full version history page.
+class _KaiyangChangelogEntryRow extends StatelessWidget {
+  const _KaiyangChangelogEntryRow();
+
+  /// Pushes the history route so the about page stays short.
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final latest = kaiyangChangelogEntries.first;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(Icons.history_rounded, color: colorScheme.primary),
+      title: const Text('\u66f4\u65b0\u65e5\u5fd7'),
+      subtitle: Text(
+        '${latest.version} \u00b7 \u5171 ${kaiyangChangelogEntries.length} \u4e2a\u7248\u672c',
+      ),
+      trailing: Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
+      onTap: () => Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (context) => const KaiyangChangelogScreen(),
+        ),
+      ),
+    );
+  }
 }

@@ -220,10 +220,6 @@ class CoreAppUpdateBackend extends AppUpdateBackend {
     }
   }
 
-  /// Stops the installer-owning gateway before closing the frontend for an update.
   @override
-  Future<void> restartToInstall() async {
-    await platformCoreProxy.stopGateway();
-    await platformCoreProxy.restartApplication();
-  }
+  Future<void> restartToInstall() => platformCoreProxy.restartApplication();
 }
