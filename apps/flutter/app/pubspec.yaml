@@ -60,7 +60,8 @@ dependencies:
     path: ../thirdparty/fvp
   path_provider: ^2.1.5
   path_provider_ohos:
-    path: ../thirdparty/path_provider_ohos
+    git:
+      url: https://github.com/sskycd/flutter_packages-ohos.git
       ref: 07f5d0b50e410d38ef49344176b3b9be898704c9
       path: packages/path_provider/path_provider_ohos
   path: ^1.9.1
@@ -76,7 +77,8 @@ dependencies:
   url_launcher: ^6.3.2
   package_info_plus: ^10.2.2
   url_launcher_ohos:
-    path: ../thirdparty/url_launcher_ohos
+    git:
+      url: https://github.com/sskycd/flutter_packages-ohos.git
       ref: 07f5d0b50e410d38ef49344176b3b9be898704c9
       path: packages/url_launcher/url_launcher_ohos
   file_selector: ^1.1.0
