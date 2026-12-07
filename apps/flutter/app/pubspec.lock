@@ -901,9 +901,11 @@ packages:
   path_provider_ohos:
     dependency: "direct main"
     description:
-      path: "../thirdparty/path_provider_ohos"
-      relative: true
-    source: path
+      path: "packages/path_provider/path_provider_ohos"
+      ref: "07f5d0b50e410d38ef49344176b3b9be898704c9"
+      resolved-ref: "07f5d0b50e410d38ef49344176b3b9be898704c9"
+      url: "https://github.com/sskycd/flutter_packages-ohos.git"
+    source: git
     version: "2.2.1"
   path_provider_platform_interface:
     dependency: transitive
@@ -1263,9 +1265,11 @@ packages:
   url_launcher_ohos:
     dependency: "direct main"
     description:
-      path: "../thirdparty/url_launcher_ohos"
-      relative: true
-    source: path
+      path: "packages/url_launcher/url_launcher_ohos"
+      ref: "07f5d0b50e410d38ef49344176b3b9be898704c9"
+      resolved-ref: "07f5d0b50e410d38ef49344176b3b9be898704c9"
+      url: "https://github.com/sskycd/flutter_packages-ohos.git"
+    source: git
     version: "6.0.38"
   url_launcher_platform_interface:
     dependency: transitive
