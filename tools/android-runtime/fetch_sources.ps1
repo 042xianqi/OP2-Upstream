@@ -10,7 +10,10 @@ New-Item -ItemType Directory -Force -Path $sourcesDir | Out-Null
 $items = @(
     @{
         Name = "busybox-1.38.0"
-        Url = "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
+        Url = "https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2"
+        MirrorUrls = @(
+            "https://busybox.net/downloads/busybox-1.38.0.tar.bz2"
+        )
         Archive = "busybox-1.38.0.tar.bz2"
         Sha256 = "34F9EA6FF8636F2C9241153B9114EEFA9E65674A45318AE1EF95BB5F31C53BB2"
         Extracted = "busybox-1.38.0"
@@ -41,11 +44,26 @@ $items = @(
 foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
     Write-Host "Downloading $($item.Name)"
-    Invoke-WebRequest -Uri $item.Url -OutFile $archivePath
-
-    $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
-    if ($actualSha256 -ne $item.Sha256) {
-        throw "$($item.Archive) SHA256 mismatch: $actualSha256"
+    $candidates = @($item.Url)
+    if ($item.MirrorUrls) { $candidates += $item.MirrorUrls }
+    $actualSha256 = ""
+    $downloaded = $false
+    foreach ($candidate in $candidates) {
+        try {
+            Write-Host "  source: $candidate"
+            Invoke-WebRequest -Uri $candidate -OutFile $archivePath -TimeoutSec 120
+            $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
+            if ($actualSha256 -eq $item.Sha256) {
+                $downloaded = $true
+                break
+            }
+            Write-Warning "  SHA256 mismatch from $candidate : $actualSha256"
+        } catch {
+            Write-Warning "  download failed from $candidate : $($_.Exception.Message)"
+        }
+    }
+    if (-not $downloaded) {
+        throw "$($item.Archive): no source produced expected SHA256 $($item.Sha256). Last: $actualSha256"
     }
 
     $extractPath = Join-Path $sourcesDir $item.Extracted
