@@ -264,6 +264,10 @@ jobs:
             exit 1
           fi
           echo "LIBCLANG_PATH=${libclang_dir}" >> "$GITHUB_ENV"
+          # Gradle's cargoBuild task overrides LIBCLANG_PATH with operitLibclangDir,
+          # which defaults to /usr/lib on Linux. LLVM 21 lives in /usr/lib/llvm-21/lib,
+          # so bindgen saw an empty candidate list. OPERIT_LIBCLANG_DIR takes priority.
+          echo "OPERIT_LIBCLANG_DIR=${libclang_dir}" >> "$GITHUB_ENV"
           # Deliberately NOT setting OPERIT_ANDROID_V8_LLVM: V8 152.2.0's GN hardcodes
           # clang/23/lib/.../libclang_rt.builtins.a, which distro LLVM 21 does not have.
           # Leaving it unset makes prepare_android_v8.py download Chromium's own clang 23,
