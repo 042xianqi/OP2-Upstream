@@ -43,7 +43,6 @@ impl Default for FileSyncPolicy {
                 "**/.cargo/",
                 "**/android-sdk/",
                 "**/ndk/",
-                "*.operit-ref.json",
             ]
             .into_iter()
             .map(str::to_string)

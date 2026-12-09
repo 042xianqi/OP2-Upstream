@@ -18,6 +18,18 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.65',
+    date: '2026-12-09',
+    fork: <String>[
+      '同步官方 +65 (8ca90494)：引擎升级至 operit.16，官方 tools/ 目录大规模重构',
+      '跟随迁移：starter.cpp 改名到 tools/apps/builtin/android-shizuku/，包名前缀匹配已适配',
+      '版本号 yang0.2.65+79 / preview.66',
+    ],
+    upstream: <String>[
+      'Declare HarmonyOS tablet, 2-in-1 and wearable support',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.1.9',
     date: '2026-12-03',
     fork: <String>[

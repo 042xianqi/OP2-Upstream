@@ -89,7 +89,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--enforce-lockfile", action="store_true")
     parser.add_argument("--skip-proxy-generation", action="store_true")
     parser.add_argument("--skip-signing", action="store_true")
-    parser.add_argument("--skip-signature-verify", action="store_true", help="Build & sign normally but skip the redundant post-build certificate digest comparison (useful for fork keystores).")
     parser.add_argument(
         "--impeller-backend",
         choices=["vulkan", "opengles"],
@@ -208,7 +207,7 @@ def main() -> int:
     apk_path = apk_dir / "app-arm64-v8a-release.apk"
     verify_android_runtime_assets(apk_path, "arm64-v8a")
     verify_apk(apk_path)
-    if expected_signer is not None and not args.skip_signature_verify:
+    if expected_signer is not None:
         verify_android_release_signatures(apk_path, expected_signer)
     publish_android_apk(apk_path, args.dist_dir)
     return 0

@@ -473,6 +473,9 @@ impl Operit1SnapshotImportManager {
             importedWorkspaces: fileImportResult.importedWorkspaces,
             importedWorkspaceFiles: fileImportResult.importedWorkspaceFiles,
         };
+        crate::data::preferences::BuiltinPluginPreferences::enableImportedCharacters(
+            self.storageHost.clone(),
+        )?;
         publishOperit1SnapshotImportProgress(Operit1SnapshotImportProgress::completed(&result));
         Ok(result)
     }
@@ -615,13 +618,6 @@ impl Operit1SnapshotImportManager {
                     GitHubAuthPreferences::migratePreferences(1, &mut adopted)
                         .map_err(|error| error.to_string())?;
                     (*GitHubAuthPreferences::store(self.storageHost.clone())).clone()
-                }
-                "payload/files/datastore/current_chat_id.preferences_pb" => {
-                    use operit_store::PreferencesDataStore::CoreNodeStateStore;
-                    (*CoreNodeStateStore::newWithStorage(
-                        self.storageHost.clone(),
-                        operit_util::RuntimeStorageLayout::CURRENT_CHAT_ID_PREFERENCES_PATH,
-                    )).clone()
                 }
                 _ => PreferencesDataStore::newWithStoragePath(self.storageHost.clone(), filePath),
             };

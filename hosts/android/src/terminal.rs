@@ -110,7 +110,7 @@ type AndroidPtyCommandOutput = Arc<operit_host_api::TerminalCommand::TerminalCom
 
 /// Keeps remote process ownership distinct from local child PIDs.
 enum AndroidPtyProcess {
-    Local(AndroidPid),
+    Local(AndroidPid, Vec<String>),
     Shizuku(i32),
     Termux(TermuxControl),
 }
@@ -118,27 +118,28 @@ enum AndroidPtyProcess {
 type AndroidPtyCursorState = Arc<Mutex<AndroidPtyCursor>>;
 
 impl Drop for AndroidPtySession {
-    /// Stops the reader before releasing its separately owned write handle.
+    /// Releases session resources when a caller drops an open session.
     fn drop(&mut self) {
+        if let Err(error) = self.shutdown() { androidLogError(&error.message); }
+    }
+}
+
+impl AndroidPtySession {
+    /// Releases both PTY handles and reaps the child exactly once.
+    fn shutdown(&mut self) -> HostResult<()> {
         self.output.close();
         self.commandOutput.fail(HostError::new("Terminal session was closed"));
-        if let AndroidPtyProcess::Termux(control) = &self.process {
-            control.close();
+        let fd = {
+            let mut writer = self.writer.lock().unwrap_or_else(|error| error.into_inner());
+            std::mem::replace(&mut *writer, -1)
+        };
+        if fd >= 0 {
+            #[cfg(target_os = "android")]
+            unsafe { libc::close(fd); }
         }
+        let terminated = terminateAndroidPtyProcess(&self.process);
         if let Some(close) = self.reader.take() { close(); }
-        #[cfg(target_os = "android")]
-        unsafe {
-            terminateAndroidPtyProcess(&self.process);
-            let mut writerFd = self
-                .writer
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            let fd = *writerFd;
-            *writerFd = -1;
-            if fd >= 0 {
-                libc::close(fd);
-            }
-        }
+        terminated
     }
 }
 
@@ -237,7 +238,7 @@ impl AndroidTerminalHost {
 
     /// Removes session mappings before tearing down its process outside the registry lock.
     pub fn closePtySession(&self, sessionId: &str) -> HostResult<()> {
-        let removed = {
+        let mut removed = {
             let mut state = self.lockState()?;
             let removed = state.ptySessions.remove(sessionId).ok_or_else(|| {
                 HostError::new(format!("Android PTY session does not exist: {sessionId}"))
@@ -246,8 +247,7 @@ impl AndroidTerminalHost {
             removed
         };
         // Process teardown may block and must not hold the terminal registry lock.
-        drop(removed);
-        Ok(())
+        removed.shutdown()
     }
 
     pub fn terminalDebugInfo(&self, workingDir: &str) -> HostResult<BTreeMap<String, String>> {
@@ -716,11 +716,11 @@ impl TerminalHost for AndroidTerminalHost {
         if session.commandRunning {
             return Err(HostError::new("Terminal session has a command in progress"));
         }
-        let removed = state.ptySessions.remove(&id);
+        let mut removed = state.ptySessions.remove(&id).expect("session was checked under the same lock");
         state.sessionNameToId.retain(|_, value| value != &id);
         state.hiddenExecutorKeyToSessionId.retain(|_, value| value != &id);
         drop(state);
-        drop(removed);
+        removed.shutdown()?;
         Ok(TerminalCloseOutput { sessionId: id.clone(), success: true, message: format!("Idle terminal session closed: {id}") })
     }
 
@@ -1348,6 +1348,7 @@ struct AndroidPtyCommand {
     envp: Vec<CString>,
     cwd: CString,
     shizuku: bool,
+    rootArguments: Vec<String>,
     dropRootToShell: bool,
     workingDir: Option<String>,
     startupInput: Option<String>,
@@ -1504,16 +1505,24 @@ fn buildAndroidChrootProcess(rootfs: &Path, workingDir: &str, mounts: &[Terminal
     } else {
         let script = arguments.iter().map(|argument| quoteAndroidShellArgument(argument)).collect::<Vec<_>>().join(" ");
         [vec![shell.into(), "-c".into(), "exec \"$@\"".into(), "operit-root-chroot".into()],
-            rootArguments, vec!["-c".into(), format!("exec {script}")]]
+            rootArguments.clone(), vec!["-c".into(), format!("exec {script}")]]
             .concat().iter().map(|argument| cstring(argument)).collect::<HostResult<Vec<_>>>()?
     };
+    // app_process needs ART's environment before the bootstrap switches to the guest environment.
+    let mut envp = vec![cstring(&format!("PATH={systemPath}"))?, cstring("TERM=xterm-256color")?];
+    for name in ["ANDROID_ROOT", "ANDROID_DATA", "ANDROID_ART_ROOT", "ANDROID_I18N_ROOT",
+        "ANDROID_TZDATA_ROOT", "BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH"] {
+        if let Ok(value) = env::var(name) {
+            envp.push(cstring(&format!("{name}={value}"))?);
+        }
+    }
     Ok(AndroidPtyCommand {
         executable: argv[0].clone(),
         argv,
-        // Keep the host search path used by the approved su probe until entering the guest.
-        envp: [format!("PATH={systemPath}"), "TERM=xterm-256color".into()].iter().map(|value| cstring(value)).collect::<HostResult<Vec<_>>>()?,
+        envp,
         cwd: cstring("/")?,
         shizuku: false,
+        rootArguments,
         dropRootToShell: false,
         workingDir: None,
         startupInput: None,
@@ -1588,6 +1597,7 @@ fn buildAndroidProotPtyCommand(
                 .ok_or_else(|| HostError::new("Proot process directory is required"))?,
         )?,
         shizuku: false,
+        rootArguments: Vec::new(),
         dropRootToShell: false,
         workingDir: None,
         startupInput: None,
@@ -1776,6 +1786,10 @@ fn buildAndroidSystemShellProcess(
             cstringPath(&internalRoot)?
         },
         shizuku: transport == ShellTransport::Shizuku,
+        rootArguments: match transport {
+            ShellTransport::Root(arguments) => arguments,
+            _ => Vec::new(),
+        },
         dropRootToShell: false,
         workingDir: Some(workDir),
         startupInput: managedPrompt.then(|| include_str!("system_shell_init.sh").to_string()),
@@ -1872,13 +1886,13 @@ fn startAndroidPtyProcess(
     {
         let writer = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
         if writer < 0 {
-            terminateAndroidPtyProcess(&AndroidPtyProcess::Local(pid));
+            let _ = terminateAndroidPtyProcess(&AndroidPtyProcess::Local(pid, command.rootArguments.clone()));
             unsafe {
                 libc::close(fd);
             }
             return Err(HostError::new("Could not duplicate Android PTY writer"));
         }
-        Ok((AndroidPtyProcess::Local(pid), fd, writer))
+        Ok((AndroidPtyProcess::Local(pid, command.rootArguments.clone()), fd, writer))
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1898,36 +1912,57 @@ fn requiredPtyInteger(value: &serde_json::Value, key: &str) -> HostResult<i32> {
 }
 
 /// Stops a session through the same security context that created it.
-fn terminateAndroidPtyProcess(process: &AndroidPtyProcess) {
+fn terminateAndroidPtyProcess(process: &AndroidPtyProcess) -> HostResult<()> {
     match process {
         AndroidPtyProcess::Termux(control) => control.close(),
         AndroidPtyProcess::Shizuku(pid) => {
-            if let Err(error) = crate::terminal_privilege::call(
+            crate::terminal_privilege::call(
                 serde_json::json!({"operation": "close", "pid": pid}),
-            ) {
-                androidLogError(&format!("Shizuku terminal close failed: {error}"));
-            }
+            )?;
         }
-        AndroidPtyProcess::Local(pid) => {
+        AndroidPtyProcess::Local(pid, rootArguments) => {
             #[cfg(target_os = "android")]
             unsafe {
                 let mut status = 0;
                 // A reaped PID can already belong to an unrelated process.
                 let pid = *pid;
-                if libc::waitpid(pid, &mut status, libc::WNOHANG) != 0 {
-                    return;
+                loop {
+                    match libc::waitpid(pid, &mut status, libc::WNOHANG) {
+                        0 => break,
+                        result if result == pid => return Ok(()),
+                        _ => {}
+                    }
+                    let error = std::io::Error::last_os_error();
+                    match error.raw_os_error() {
+                        Some(libc::EINTR) => continue,
+                        Some(libc::ECHILD) => return Ok(()),
+                        _ => return Err(error.into()),
+                    }
                 }
-                libc::kill(pid, libc::SIGHUP);
-                libc::kill(pid, libc::SIGKILL);
-                while libc::waitpid(pid, &mut status, 0) < 0
-                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
-                {
+                if let Some((su, arguments)) = rootArguments.split_first() {
+                    let result = std::process::Command::new(su).args(arguments)
+                        .arg("-c").arg(format!("/system/bin/kill -KILL {pid}")).output()?;
+                    if !result.status.success() {
+                        return Err(HostError::new(format!("Root terminal close failed: {}", String::from_utf8_lossy(&result.stderr).trim())));
+                    }
+                } else if libc::kill(pid, libc::SIGKILL) < 0 {
+                    let error = std::io::Error::last_os_error();
+                    if error.raw_os_error() != Some(libc::ESRCH) { return Err(error.into()); }
+                }
+                while libc::waitpid(pid, &mut status, 0) < 0 {
+                    let error = std::io::Error::last_os_error();
+                    match error.raw_os_error() {
+                        Some(libc::EINTR) => continue,
+                        Some(libc::ECHILD) => break,
+                        _ => return Err(error.into()),
+                    }
                 }
             }
             #[cfg(not(target_os = "android"))]
-            let _ = pid;
+            let _ = (pid, rootArguments);
         }
     }
+    Ok(())
 }
 
 /// Resizes the remote controlling PTY rather than assuming a local child.
@@ -1939,7 +1974,7 @@ fn resizeAndroidPtyProcess(
 ) -> HostResult<()> {
     match process {
         AndroidPtyProcess::Termux(control) => control.resize(rows, cols),
-        AndroidPtyProcess::Local(_) => setPtyWindowSize(fd, rows, cols),
+        AndroidPtyProcess::Local(..) => setPtyWindowSize(fd, rows, cols),
         AndroidPtyProcess::Shizuku(pid) => crate::terminal_privilege::call(
             serde_json::json!({"operation": "resize", "pid": pid, "rows": rows, "cols": cols}),
         )
@@ -2033,6 +2068,46 @@ pub fn androidExecShellProcess(arguments: &[String]) -> HostResult<()> {
     )))
 }
 
+#[cfg(target_os = "android")]
+const PTY_LAUNCH_CHDIR: u8 = 0;
+#[cfg(target_os = "android")]
+const PTY_LAUNCH_EXECVE: u8 = 1;
+
+/// Sends the failed syscall and errno without allocating in the forked child.
+#[cfg(target_os = "android")]
+fn reportAndroidPtyLaunchFailure(mut writer: std::io::PipeWriter, stage: u8) -> ! {
+    let errno = unsafe { *libc::__errno() };
+    let mut report = [0; 5];
+    report[0] = stage;
+    report[1..].copy_from_slice(&errno.to_ne_bytes());
+    let _ = writer.write_all(&report);
+    unsafe { libc::_exit(1) }
+}
+
+/// Waits for exec to close the diagnostics pipe or for the child to report a failure.
+#[cfg(target_os = "android")]
+fn readAndroidPtyLaunchFailure(
+    mut reader: std::io::PipeReader,
+    command: &AndroidPtyCommand,
+) -> HostResult<()> {
+    use std::io::Read;
+
+    let stage = match reader.by_ref().bytes().next().transpose()? {
+        None => return Ok(()),
+        Some(PTY_LAUNCH_CHDIR) => "chdir",
+        Some(PTY_LAUNCH_EXECVE) => "execve",
+        Some(_) => return Err(HostError::new("Invalid Android PTY launch failure stage")),
+    };
+    let mut errno = [0; 4];
+    reader.read_exact(&mut errno)?;
+    let errno = i32::from_ne_bytes(errno);
+    Err(HostError::new(format!(
+        "Android PTY child failed to launch: stage={stage} errno={errno} exec={} cwd={}",
+        command.executable.to_string_lossy(),
+        command.cwd.to_string_lossy(),
+    )))
+}
+
 /// Forks the PTY child in the current process's Android security context.
 fn forkPtyExecve(
     command: &AndroidPtyCommand,
@@ -2049,6 +2124,21 @@ fn forkPtyExecve(
 
     #[cfg(target_os = "android")]
     {
+        let argv: Vec<_> = command
+            .argv
+            .iter()
+            .map(|item| item.as_ptr())
+            .chain(std::iter::once(ptr::null()))
+            .collect();
+        let envp: Vec<_> = command
+            .envp
+            .iter()
+            .map(|item| item.as_ptr())
+            .chain(std::iter::once(ptr::null()))
+            .collect();
+        let (reader, writer) = std::io::pipe().map_err(|error| {
+            HostError::new(format!("Could not create Android PTY diagnostics pipe: {error}"))
+        })?;
         let mut masterFd: libc::c_int = -1;
         let mut termios = operitTermios();
         let mut winsize = libc::winsize {
@@ -2064,45 +2154,30 @@ fn forkPtyExecve(
             return Err(HostError::new("forkpty failed"));
         }
         if pid == 0 {
+            drop(reader);
             unsafe {
                 if command.dropRootToShell && libc::geteuid() == 0 {
                     dropRootToShellIdentity();
                 }
                 if libc::chdir(command.cwd.as_ptr()) != 0 {
-                    libc::write(
-                        libc::STDERR_FILENO,
-                        b"chdir failed\n".as_ptr().cast(),
-                        b"chdir failed\n".len(),
-                    );
-                    libc::_exit(1);
+                    reportAndroidPtyLaunchFailure(writer, PTY_LAUNCH_CHDIR);
                 }
-                let mut argv = command
-                    .argv
-                    .iter()
-                    .map(|item| item.as_ptr())
-                    .collect::<Vec<_>>();
-                argv.push(ptr::null());
-                let mut envp = command
-                    .envp
-                    .iter()
-                    .map(|item| item.as_ptr())
-                    .collect::<Vec<_>>();
-                envp.push(ptr::null());
                 libc::execve(command.executable.as_ptr(), argv.as_ptr(), envp.as_ptr());
-                libc::write(
-                    libc::STDERR_FILENO,
-                    b"execve failed\n".as_ptr().cast(),
-                    b"execve failed\n".len(),
-                );
-                libc::_exit(1);
             }
+            reportAndroidPtyLaunchFailure(writer, PTY_LAUNCH_EXECVE);
         }
-        if unsafe { libc::fcntl(masterFd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-            terminateAndroidPtyProcess(&AndroidPtyProcess::Local(pid));
+        drop(writer);
+        let launch = if unsafe { libc::fcntl(masterFd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            Err(HostError::new("Could not mark Android PTY close-on-exec"))
+        } else {
+            readAndroidPtyLaunchFailure(reader, command)
+        };
+        if let Err(error) = launch {
+            let _ = terminateAndroidPtyProcess(&AndroidPtyProcess::Local(pid, command.rootArguments.clone()));
             unsafe {
                 libc::close(masterFd);
             }
-            return Err(HostError::new("Could not mark Android PTY close-on-exec"));
+            return Err(error);
         }
         Ok((pid, masterFd))
     }
@@ -2181,7 +2256,7 @@ fn forkPipeExecve(command: &AndroidPtyCommand) -> HostResult<(AndroidPid, RawFd,
         libc::close(stderrPipe[1]);
         for fd in [stdoutPipe[0], stderrPipe[0]] {
             if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                terminateAndroidPtyProcess(&AndroidPtyProcess::Local(pid));
+                let _ = terminateAndroidPtyProcess(&AndroidPtyProcess::Local(pid, Vec::new()));
                 libc::close(stdoutPipe[0]);
                 libc::close(stderrPipe[0]);
                 return Err(HostError::new("Could not mark Android exec pipes close-on-exec"));
@@ -2339,7 +2414,7 @@ fn pollPidExitCode(process: &mut AndroidPtyProcess) -> HostResult<Option<i32>> {
                 None => Err(HostError::new("Missing Shizuku terminal exit code")),
             };
         }
-        AndroidPtyProcess::Local(pid) => *pid,
+        AndroidPtyProcess::Local(pid, _) => *pid,
     };
     #[cfg(not(target_os = "android"))]
     {
@@ -2402,6 +2477,7 @@ fn privilegedPtyCommand(request: &serde_json::Value) -> HostResult<AndroidPtyCom
         envp: strings("env")?,
         cwd: cstring(cwd)?,
         shizuku: false,
+        rootArguments: Vec::new(),
         dropRootToShell: true,
         workingDir: None,
         startupInput: None,
@@ -2436,12 +2512,12 @@ pub fn androidPrivilegedPtyOperation(request: &str) -> HostResult<String> {
             json!({"pid": pid, "stdoutFd": stdoutFd, "stderrFd": stderrFd})
         }
         Some("poll") => {
-            json!({"exitCode": pollPidExitCode(&mut AndroidPtyProcess::Local(requiredPtyInteger(&request, "pid")?))?})
+            json!({"exitCode": pollPidExitCode(&mut AndroidPtyProcess::Local(requiredPtyInteger(&request, "pid")?, Vec::new()))?})
         }
         Some("close") => {
             terminateAndroidPtyProcess(&AndroidPtyProcess::Local(requiredPtyInteger(
                 &request, "pid",
-            )?));
+            )?, Vec::new()))?;
             json!({})
         }
         Some("resize") => {

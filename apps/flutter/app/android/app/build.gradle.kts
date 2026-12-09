@@ -29,7 +29,7 @@ configurations.configureEach {
         if (requested.group == "io.flutter" &&
             (requested.name.startsWith("flutter_embedding_") ||
                 requested.name.startsWith("arm64_v8a_"))) {
-            useVersion("1.0.0-42d3d75a-operit.15-a0cb92615")
+            useVersion("1.0.0-42d3d75a-operit.16-8d20ffc7c")
         }
     }
 }
@@ -97,7 +97,7 @@ val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
 localProperties.load(FileInputStream(localPropertiesFile))
 val accessibilityProviderVersion = Properties().apply {
-    layout.projectDirectory.file("../../../../../tools/android-accessibility/version.properties")
+    layout.projectDirectory.file("../../../../../tools/apps/builtin/android-accessibility/version.properties")
         .asFile.inputStream().use { load(it) }
 }
 
@@ -146,8 +146,6 @@ val operitExternalRuntime = operitRuntime == "module"
 // kaiyang: fork brand id, overridable with -PoperitApplicationId=...
 val operitApplicationId: String =
     (findProperty("operitApplicationId") as String?) ?: "app.operit.yang"
-val resolvedApplicationId: String =
-    if (operitExternalRuntime) "app.operit.module" else operitApplicationId
 val resolvedAccessibilityApplicationId: String = "$operitApplicationId.accessibility"
 val operitModuleAndroid = layout.projectDirectory.dir("../../../../android-module/android")
 
@@ -156,8 +154,8 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
     buildFeatures { buildConfig = true; aidl = true }
-    sourceSets.getByName("main").aidl.srcDir("../../../../../tools/android-accessibility/contract/src/main/aidl")
-    sourceSets.getByName("main").aidl.srcDir("../../../../../tools/android-ui-server/contract/src/main/aidl")
+    sourceSets.getByName("main").aidl.srcDir("../../../../../tools/apps/builtin/android-accessibility/contract/src/main/aidl")
+    sourceSets.getByName("main").aidl.srcDir("../../../../../tools/apps/builtin/android-ui-server/contract/src/main/aidl")
 
     signingConfigs {
         create("release") {
@@ -179,7 +177,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = resolvedApplicationId
+        applicationId = if (operitExternalRuntime) "app.operit.module" else operitApplicationId
         manifestPlaceholders["operitAppLabel"] = if (operitExternalRuntime) "Operit2 (Module)" else "Operit2"
         manifestPlaceholders["operitShortcuts"] = if (operitExternalRuntime) "@xml/module_shortcuts" else "@xml/shortcuts"
         manifestPlaceholders["operitAccessibilityPackage"] = resolvedAccessibilityApplicationId

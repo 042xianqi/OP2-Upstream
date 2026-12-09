@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'KaiyangChangelogScreen.dart';
 import '../../../common/OperitLogoMark.dart';
 import '../../../theme/OperitGlassSurface.dart';
 import '../../../../core/application/OperitBuildIdentity.dart';
@@ -13,7 +14,6 @@ import '../../../../core/update/AppUpdateController.dart';
 import '../../../../core/update/AppUpdateModels.dart';
 import '../../update/AppUpdateBadge.dart';
 import '../../update/AppUpdateDialog.dart';
-import 'KaiyangChangelogScreen.dart';
 
 final Uri _projectUri = Uri.parse('https://github.com/AAswordman/Operit2');
 final Uri _documentationUri = Uri.parse(
@@ -49,7 +49,7 @@ class AboutOperitScreen extends StatelessWidget {
                     SizedBox(height: 12),
                   ],
                   const _AboutSection(
-                    title: 'KAIYANG \u66f4\u65b0\u65e5\u5fd7',
+                    title: 'KAIYANG 更新日志',
                     child: _KaiyangChangelogEntryRow(),
                   ),
                   const SizedBox(height: 12),
@@ -466,7 +466,6 @@ Future<void> _showOpenSourceLicenses(BuildContext context) {
 
 class _KaiyangChangelogEntryRow extends StatelessWidget {
   const _KaiyangChangelogEntryRow();
-
   /// Pushes the history route so the about page stays short.
   @override
   Widget build(BuildContext context) {
@@ -475,9 +474,9 @@ class _KaiyangChangelogEntryRow extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: Icon(Icons.history_rounded, color: colorScheme.primary),
-      title: const Text('\u66f4\u65b0\u65e5\u5fd7'),
+      title: const Text('更新日志'),
       subtitle: Text(
-        '${latest.version} \u00b7 \u5171 ${kaiyangChangelogEntries.length} \u4e2a\u7248\u672c',
+        '${latest.version} · 共 ${kaiyangChangelogEntries.length} 个版本',
       ),
       trailing: Icon(Icons.chevron_right, color: colorScheme.onSurfaceVariant),
       onTap: () => Navigator.of(context).push<void>(

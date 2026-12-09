@@ -197,7 +197,7 @@ private behind the three exported inference C functions. Packaging includes both
 
 The entry module enables `compressNativeLibs` so the HAP stores shared libraries
 with compression. Before signing, terminal packaging keeps `qemu-harmonix-aarch64`,
-its transitive `DT_NEEDED` libraries and the HNP metadata in both declared packages.
+its transitive `DT_NEEDED` libraries and the HNP metadata in the application-private package.
 The dependency check excludes the OS-provided `libc.so` and rejects missing or
 bundled libraries whose ELF architecture differs from the selected target. Full-system emulators, x86 guest programs and libraries
 unreferenced by QEMU-vroot are excluded from the HAP. The offline Alpine tool
@@ -356,7 +356,7 @@ Debug uses a regular executable with dead-code stripping and disables exporting
 all global symbols. Used WebAssembly entry points and Swift-referenced Rust bridge
 entry points remain linked. The iSH runtime also namespaces its
 kernel printf/scanf functions so host V8 calls keep using Darwin libc. See
-`tools/ios-runtime/ish/README.md` for that native regression. Build/cache checks:
+`tools/runtime/ios/ish/README.md` for that native regression. Build/cache checks:
 
 ```bash
 python3 -m unittest discover -s tools/tests -p test_ios_v8_build.py -v
