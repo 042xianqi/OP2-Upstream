@@ -10,9 +10,18 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering as CmpOrdering;
 
-const GITHUB_RELEASE_OWNER: &str = "042xianqi";
-const GITHUB_RELEASE_REPO: &str = "OP2-Upstream";
-const GITHUB_PATCH_REPO: &str = "Operit2-nightly";
+const GITHUB_RELEASE_OWNER: &str = match option_env!("OPERIT_RELEASE_OWNER") {
+    Some(v) => v,
+    None => "042xianqi",
+};
+const GITHUB_RELEASE_REPO: &str = match option_env!("OPERIT_RELEASE_REPO") {
+    Some(v) => v,
+    None => "OP2-Upstream",
+};
+const GITHUB_PATCH_REPO: &str = match option_env!("OPERIT_PATCH_REPO") {
+    Some(v) => v,
+    None => "OP2-Upstream",
+};
 const GITHUB_RELEASE_PAGE_SIZE: usize = 30;
 const GITHUB_API_BASE: &str = "https://api.github.com";
 
