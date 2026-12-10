@@ -200,7 +200,7 @@ build_rootfs_for_abi() {
         --initdb \
         add "${packages[@]}"
 
-    python3 "$repo_dir/tools/runtime/verify_alpine_node24.py" "$root_dir/lib/apk/db/installed"
+    python3 "$repo_dir/tools/runtime/node24/verify_alpine_node24.py" "$root_dir/lib/apk/db/installed"
 
     rm -rf "$root_dir/var/cache/apk"
     mkdir -p "$root_dir/var/cache/apk"
