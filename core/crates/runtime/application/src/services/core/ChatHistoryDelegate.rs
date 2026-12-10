@@ -1294,7 +1294,7 @@ impl ChatHistoryDelegate {
         });
     }
 
-    /// Initializes a new draft through awaited plugin hooks before any record or configuration is published.
+    /// Reopens a plain unused draft or creates a new chat through the awaited lifecycle hooks.
     pub async fn createNewChat(
         &mut self,
         service: &EnhancedAIService,
@@ -1304,6 +1304,14 @@ impl ChatHistoryDelegate {
         workspaceId: Option<String>,
         input: Option<Value>,
     ) -> Result<String, String> {
+        if setAsCurrentChat && sourceChatId.is_none() && parentChatId.is_none() && input.is_none() {
+            if let Some(chatId) = self.chatHistoryManager.reuseEmptyChat(
+                self.currentChatIdFlow.value().as_deref(), workspaceId.as_deref(),
+            ).map_err(|error| error.to_string())? {
+                self.openChatRecord(chatId.clone(), self.selectionMode == ChatSelectionMode::FOLLOW_GLOBAL, false)?;
+                return Ok(chatId);
+            }
+        }
         self.createChatDraft(
             service,
             ToolPkgChatCreationKind::New,
@@ -1454,14 +1462,13 @@ impl ChatHistoryDelegate {
                         .map_err(|error| error.to_string())?
                         .ok_or_else(|| format!("Current chat does not exist: {currentId}"))?;
                     if current.workspaceId == draft.workspaceId
+                        && matches!(current.title.trim(), "" | "New Chat")
+                        && self.chatHistoryManager.getMessageCountsForChats(&[currentId.clone()])
+                            .map_err(|error| error.to_string())?.values().all(|count| *count == 0)
                         && crate::services::ChatModelBindingService::ChatModelBindingService::read(
                             &self.chatHistoryManager,
                             &currentId,
                         )?.is_none()
-                        && !self
-                            .chatHistoryManager
-                            .hasUserMessage(currentId.clone())
-                            .map_err(|error| error.to_string())?
                     {
                         let existingConfiguration = api
                             .resolveDisplay(ChatConfigurationRequest {
@@ -1471,6 +1478,7 @@ impl ChatHistoryDelegate {
                             .await?;
                         if existingConfiguration.contextKey == configuration.contextKey {
                             api.abortDraft(&draft.id).await?;
+                            self.chatHistoryManager.moveChatToFront(&currentId).map_err(|error| error.to_string())?;
                             self.publishChatConfiguration(&currentId, existingConfiguration);
                             self.openChatRecord(
                                 currentId.clone(),
@@ -1678,29 +1686,14 @@ impl ChatHistoryDelegate {
     }
 
     #[allow(non_snake_case)]
-    /// Deletes a message from a chat by timestamp.
-    pub fn deleteMessageByTimestamp(&mut self, chatId: String, timestamp: i64) -> bool {
-        self.chatHistoryManager
-            .deleteMessage(chatId.clone(), timestamp)
-            .expect("ChatHistoryManager.deleteMessage must remove message");
-        self.removeChatMessage(&chatId, timestamp);
-        true
-    }
-
-    #[allow(non_snake_case)]
     /// Deletes a message from an explicit chat by timestamp with mutation hooks.
     pub fn deleteMessageInChatByTimestamp(&mut self, chatId: String, timestamp: i64) -> bool {
         self.runDestructiveHistoryMutation(chatId, |delegate, chatId| {
-            delegate.deleteMessageByTimestamp(chatId, timestamp)
+            delegate.chatHistoryManager.deleteMessage(chatId.clone(), timestamp)
+                .expect("ChatHistoryManager.deleteMessage must remove message");
+            delegate.removeChatMessage(&chatId, timestamp);
+            true
         })
-    }
-
-    #[allow(non_snake_case)]
-    /// Deletes multiple messages from a chat by timestamp.
-    pub fn deleteMessagesByTimestamps(&mut self, chatId: String, timestamps: Vec<i64>) {
-        for timestamp in timestamps {
-            self.deleteMessageByTimestamp(chatId.clone(), timestamp);
-        }
     }
 
     #[allow(non_snake_case)]
@@ -1745,6 +1738,7 @@ impl ChatHistoryDelegate {
         let Some(chatId) = self.currentChatIdFlow.value() else {
             return;
         };
+        self.prepareChatForDestructiveMutation(chatId.clone());
         self.chatHistoryManager
             .deleteMessageVariant(chatId.clone(), timestamp, variantIndex)
             .expect("ChatHistoryManager.deleteMessageVariant must remove the requested variant");
@@ -1770,6 +1764,7 @@ impl ChatHistoryDelegate {
         let Some(chatId) = self.currentChatIdFlow.value() else {
             return;
         };
+        self.prepareChatForDestructiveMutation(chatId.clone());
         self.chatHistoryManager
             .selectMessageVariant(chatId.clone(), timestamp, selectedVariantIndex)
             .expect("ChatHistoryManager.selectMessageVariant must select the requested variant");
@@ -1787,6 +1782,7 @@ impl ChatHistoryDelegate {
         let chatId = chatIdOverride
             .or_else(|| self.currentChatIdFlow.value())
             .expect("No active chat");
+        self.prepareChatForDestructiveMutation(chatId.clone());
         let selectedVariantIndex = self
             .chatHistoryManager
             .addMessageVariant(chatId.clone(), timestamp, message)
@@ -2383,28 +2379,6 @@ impl ChatHistoryDelegate {
     }
 
     #[allow(non_snake_case)]
-    /// Removes messages from the active chat starting at an optional timestamp.
-    pub fn truncateChatHistory(&mut self, timestampOfFirstDeletedMessage: Option<i64>) {
-        let Some(chatId) = self.currentChatIdFlow.value() else {
-            return;
-        };
-        match timestampOfFirstDeletedMessage {
-            Some(timestamp) => {
-                self.chatHistoryManager
-                    .deleteMessagesFrom(chatId.clone(), timestamp)
-                    .expect("ChatHistoryManager.deleteMessagesFrom must succeed");
-                self.removeChatMessagesFrom(&chatId, timestamp);
-            }
-            None => {
-                self.chatHistoryManager
-                    .clearChatMessages(chatId.clone())
-                    .expect("ChatHistoryManager.clearChatMessages must succeed");
-                self.clearChatFlow(&chatId);
-            }
-        }
-    }
-
-    #[allow(non_snake_case)]
     /// Removes messages from an explicit chat starting at an optional timestamp.
     pub fn truncateChatHistoryForChat(
         &mut self,
@@ -2468,12 +2442,9 @@ impl ChatHistoryDelegate {
         summaryMessage: ChatMessage,
         beforeTimestamp: Option<i64>,
         afterTimestamp: Option<i64>,
-        chatIdOverride: Option<String>,
-    ) -> Option<ChatMessage> {
-        let Some(chatId) = chatIdOverride.or_else(|| self.currentChatIdFlow.value()) else {
-            return None;
-        };
-        let isCurrentChat = self.currentChatIdFlow.value().as_ref() == Some(&chatId);
+        chatId: String,
+        expectedHistory: Option<&[ChatMessage]>,
+    ) -> Result<Option<ChatMessage>, String> {
         let persistedSummaryMessage = self
             .chatHistoryManager
             .addSummaryMessageBetweenSliceNeighbors(
@@ -2481,25 +2452,13 @@ impl ChatHistoryDelegate {
                 summaryMessage,
                 beforeTimestamp,
                 afterTimestamp,
+                expectedHistory,
             )
-            .expect("ChatHistoryManager.addSummaryMessageBetweenSliceNeighbors must succeed");
-        let Some(persisted) = persistedSummaryMessage else {
-            return None;
-        };
-        if isCurrentChat {
+            .map_err(|error| error.to_string())?;
+        if persistedSummaryMessage.is_some() && self.currentChatIdFlow.value().as_ref() == Some(&chatId) {
             self.reloadCurrentChatDisplayHistory(chatId);
         }
-        Some(persisted)
-    }
-
-    #[allow(non_snake_case)]
-    /// Finds the insertion position after the latest AI message.
-    pub fn findProperSummaryPosition(&self, messages: Vec<ChatMessage>) -> usize {
-        messages
-            .iter()
-            .rposition(|message| message.sender == "ai")
-            .map(|index| index + 1)
-            .unwrap_or(0)
+        Ok(persistedSummaryMessage)
     }
 
     #[allow(non_snake_case)]

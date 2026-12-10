@@ -837,54 +837,47 @@ impl operit_host_api::TerminalCommand::TerminalCommandExecution for CooperativeC
         expired: bool,
         onOutput: &mut dyn FnMut(&[u8]) -> HostResult<()>,
     ) -> std::task::Poll<HostResult<TerminalCommandOutput>> {
-        let result = (|| -> HostResult<Option<TerminalCommandOutput>> {
-            let previousLength = self.collected.len();
-            let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
-            if self.collected.len() > previousLength {
-                onOutput(&self.collected[previousLength..])?;
-            }
-            if self.timeoutMs == 0 && self.collected.len() > PTY_OUTPUT_LIMIT {
-                self.collected
-                    .drain(..self.collected.len() - PTY_OUTPUT_LIMIT);
-            }
-            let (output, exitCode, timedOut) =
-                if let Some(marker) = findLastAndroidPtyPromptMarker(&self.collected)? {
-                    let output = androidPtyCompletedCommandOutputText(
-                        &self.collected,
-                        &self.commandEcho,
-                        marker.start,
-                    );
-                    self.workingDir = Some(marker.workingDir);
-                    (output, marker.exitCode, false)
-                } else {
-                    if let Some(error) = readerError {
-                        return Err(error);
-                    }
-                    if !expired {
-                        return Ok(None);
-                    }
-                    (
-                        androidPtyTimedOutCommandOutputText(&self.collected, &self.commandEcho),
-                        -1,
-                        true,
-                    )
-                };
-            Ok(Some(TerminalCommandOutput {
-                command: self.command.clone(),
-                output,
-                exitCode,
-                sessionId: self.sessionId.clone(),
-                platform: PLATFORM.to_string(),
-                terminal: self.terminal.clone(),
-                terminalType: self.terminalType.clone(),
-                timedOut,
-            }))
-        })();
-        match result {
-            Ok(Some(receipt)) => std::task::Poll::Ready(Ok(receipt)),
-            Ok(None) => std::task::Poll::Pending,
-            Err(error) => std::task::Poll::Ready(Err(error)),
+        let previousLength = self.collected.len();
+        let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
+        if self.collected.len() > previousLength {
+            onOutput(&self.collected[previousLength..])?;
         }
+        if self.timeoutMs == 0 && self.collected.len() > PTY_OUTPUT_LIMIT {
+            self.collected
+                .drain(..self.collected.len() - PTY_OUTPUT_LIMIT);
+        }
+        let (output, exitCode, timedOut) =
+            if let Some(marker) = findLastAndroidPtyPromptMarker(&self.collected)? {
+                let output = androidPtyCompletedCommandOutputText(
+                    &self.collected,
+                    &self.commandEcho,
+                    marker.start,
+                );
+                self.workingDir = Some(marker.workingDir);
+                (output, marker.exitCode, false)
+            } else {
+                if let Some(error) = readerError {
+                    return std::task::Poll::Ready(Err(error));
+                }
+                if !expired {
+                    return std::task::Poll::Pending;
+                }
+                (
+                    androidPtyTimedOutCommandOutputText(&self.collected, &self.commandEcho),
+                    -1,
+                    true,
+                )
+            };
+        std::task::Poll::Ready(Ok(TerminalCommandOutput {
+            command: self.command.clone(),
+            output,
+            exitCode,
+            sessionId: self.sessionId.clone(),
+            platform: PLATFORM.to_string(),
+            terminal: self.terminal.clone(),
+            terminalType: self.terminalType.clone(),
+            timedOut,
+        }))
     }
 
     /// Keeps execution lifetime independent from the foreground observation deadline.
@@ -906,27 +899,20 @@ impl operit_host_api::TerminalCommand::TerminalCommandExecution for CooperativeC
         context: &mut std::task::Context<'_>,
         expired: bool,
     ) -> std::task::Poll<HostResult<()>> {
-        let result = (|| -> HostResult<Option<()>> {
-            let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
-            if let Some(marker) = findLastAndroidPtyPromptMarker(&self.collected)? {
-                self.workingDir = Some(marker.workingDir);
-                return Ok(Some(()));
-            }
-            if let Some(error) = readerError {
-                return Err(error);
-            }
-            if expired {
-                return Err(HostError::new(
-                    "Timed out waiting for the interrupted terminal to become ready",
-                ));
-            }
-            Ok(None)
-        })();
-        match result {
-            Ok(Some(())) => std::task::Poll::Ready(Ok(())),
-            Ok(None) => std::task::Poll::Pending,
-            Err(error) => std::task::Poll::Ready(Err(error)),
+        let readerError = self.commandOutput.pollDrain(context, &mut self.collected)?;
+        if let Some(marker) = findLastAndroidPtyPromptMarker(&self.collected)? {
+            self.workingDir = Some(marker.workingDir);
+            return std::task::Poll::Ready(Ok(()));
         }
+        if let Some(error) = readerError {
+            return std::task::Poll::Ready(Err(error));
+        }
+        if expired {
+            return std::task::Poll::Ready(Err(HostError::new(
+                "Timed out waiting for the interrupted terminal to become ready",
+            )));
+        }
+        std::task::Poll::Pending
     }
 
     /// Releases the busy flag only after completion, or closes an unresponsive session.
@@ -936,17 +922,12 @@ impl operit_host_api::TerminalCommand::TerminalCommandExecution for CooperativeC
         settled: HostResult<()>,
     ) -> HostResult<TerminalCommandOutput> {
         let mut state = self.host.lockState()?;
-        if let Err(error) = settled {
+        if result.is_err() || settled.is_err() {
             removeAndroidSessionMappings(&mut state, &self.sessionId);
             let removed = state.ptySessions.remove(&self.sessionId);
             drop(state);
             drop(removed);
-            return Err(HostError::new(format!(
-                "Terminal session {} closed because its command could not be interrupted: {}",
-                self.sessionId, error.message
-            )));
-        }
-        if let Some(session) = state.ptySessions.get_mut(&self.sessionId) {
+        } else if let Some(session) = state.ptySessions.get_mut(&self.sessionId) {
             session.commandRunning = false;
             if let Some(workingDir) = &self.workingDir {
                 session.workingDir = workingDir.clone();
@@ -2536,6 +2517,35 @@ pub fn androidPrivilegedPtyOperation(request: &str) -> HostResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Failed command completion removes the hidden executor mapping.
+    #[test]
+    fn failed_hidden_command_clears_executor_mapping() {
+        let host = AndroidTerminalHost::new();
+        host.lockState().unwrap().hiddenExecutorKeyToSessionId.insert("bash:test".into(), "session".into());
+        let command = Box::new(CooperativeCommand {
+            host: host.clone(),
+            sessionId: "session".into(),
+            command: "echo hello".to_string(),
+            terminal: "bash".to_string(),
+            terminalType: "bash".to_string(),
+            commandEcho: "echo hello".to_string(),
+            commandOutput: Arc::new(operit_host_api::TerminalCommand::TerminalCommandBuffer::new(16)),
+            timeoutMs: 100,
+            collected: Vec::new(),
+            workingDir: None,
+            writer: Arc::new(Mutex::new(-1)),
+        });
+        let error = operit_host_api::TerminalCommand::TerminalCommandExecution::finish(
+            command,
+            Err(HostError::new("Android PTY reached EOF or stopped: I/O error (os error 5)")),
+            Ok(()),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.message, "Android PTY reached EOF or stopped: I/O error (os error 5)");
+        assert!(host.lockState().unwrap().hiddenExecutorKeyToSessionId.is_empty());
+    }
 
     /// Resolves custom host mount roots and descendants without matching sibling names.
     #[test]

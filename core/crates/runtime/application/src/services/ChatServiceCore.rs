@@ -258,7 +258,6 @@ pub struct ChatServiceCore {
     pub chatHistoryDelegate: ChatHistoryDelegate,
     pub messageCoordinationDelegate: Option<MessageCoordinationDelegate>,
     pub initialized: bool,
-    chatConfigurationInitialization: Option<Result<(), String>>,
     pub onEnhancedAiServiceReady: Option<fn(&EnhancedAIService)>,
     pub additionalOnTurnComplete: Option<fn(Option<String>, i32, i32, i32)>,
     pub uiBridge: EmptyChatServiceUiBridge,
@@ -428,7 +427,6 @@ impl ChatServiceCore {
             chatHistoryDelegate: ChatHistoryDelegate::withStorage(selectionMode, storageHost, sqliteHost),
             messageCoordinationDelegate: None,
             initialized: false,
-            chatConfigurationInitialization: None,
             onEnhancedAiServiceReady: None,
             additionalOnTurnComplete: None,
             uiBridge: EmptyChatServiceUiBridge,
@@ -584,18 +582,15 @@ impl ChatServiceCore {
         std::future::ready(self.initializeChatHistory())
     }
 
-    /// Initializes shared history synchronously before capturing an independent operation.
+    /// Initializes history once after success and leaves storage failures retryable.
     fn initializeChatHistory(&mut self) -> Result<(), String> {
-        if let Some(result) = &self.chatConfigurationInitialization {
-            return result.clone();
+        if self.initialized {
+            return Ok(());
         }
-        let result = self.chatHistoryDelegate.initialize();
-        self.chatConfigurationInitialization = Some(result.clone());
-        if result.is_ok() {
-            self.initialized = true;
-            self.syncTokenStatisticsForCurrentChat();
-        }
-        result
+        self.chatHistoryDelegate.initialize()?;
+        self.initialized = true;
+        self.syncTokenStatisticsForCurrentChat();
+        Ok(())
     }
 
     #[allow(non_snake_case)]
@@ -821,11 +816,8 @@ impl ChatServiceCore {
         if chatIdOverride.is_none() { self.initializeChatHistory()?; }
         let chatId = self.inputChatId(chatIdOverride)?;
         let service = self.newEnhancedAiServiceForChat(&chatId);
-        let mut delegate = MessageCoordinationDelegate::forBackgroundWork(
+        let delegate = MessageCoordinationDelegate::forBackgroundWork(
             self.chatHistoryDelegate.clone_for_core(), self.messageProcessingDelegate.clone_for_core());
-        if let Some(coordinator) = &self.messageCoordinationDelegate {
-            delegate.tokenStatisticsDelegate = coordinator.tokenStatisticsDelegate.clone();
-        }
         Ok(ChatUserMessageStarter {
             chatId, runtime: self.chatInputRuntime.clone(), service, delegate,
             coordinationAvailable: self.messageCoordinationDelegate.is_some(),
@@ -1589,6 +1581,7 @@ impl ChatServiceCore {
             .loadChatMessageDepths(&chatId, &[messageTimestamp])
             .expect("message depth query must succeed")[0];
         let transformHandler = self.runtimeToolHandler();
+        self.chatHistoryDelegate.prepareChatForDestructiveMutation(chatId.clone());
         let editedMessage = match ToolPkgMessageTransformBridge::transform(
             &transformHandler, &chatId, editedMessage, "before_persist", depth, true,
         ).await {
@@ -1759,13 +1752,16 @@ impl ChatServiceCore {
             }
         };
 
-        if self.chatHistoryDelegate.addSummaryMessage(
+        match self.chatHistoryDelegate.addSummaryMessage(
             summaryMessage,
             beforeTimestamp,
             afterTimestamp,
-            Some(currentChatId.clone()),
-        ).is_none() {
-            return self.summaryInsertionFailed(Some(currentChatId), "所选位置无法插入总结，请检查相邻位置是否已有总结".to_string());
+            currentChatId.clone(),
+            None,
+        ) {
+            Ok(Some(_)) => {},
+            Ok(None) => return self.summaryInsertionFailed(Some(currentChatId), "所选位置无法插入总结，请检查相邻位置是否已有总结".to_string()),
+            Err(error) => return self.summaryInsertionFailed(Some(currentChatId), error),
         }
         if let Some(delegate) = self.messageCoordinationDelegate.as_mut() {
             delegate.chatHistoryDelegate = self.chatHistoryDelegate.clone_for_core();
@@ -3951,7 +3947,7 @@ mod chat_deletion_tests {
         let mut streams = Vec::new();
         let observer = core.messageProcessingDelegate.clone_for_core();
         for id in ["deleted-chat", "live-chat"] {
-            let stream = SharedAiResponseStream::new_ordered(mutable_shared_stream(usize::MAX), mutable_shared_stream(usize::MAX));
+            let stream = SharedAiResponseStream::new();
             let mut runtime = ChatRuntime::new();
             runtime.activeTurnId = 7;
             runtime.responseStream = Some(stream.clone());
@@ -3986,8 +3982,8 @@ mod chat_deletion_tests {
         assert_eq!(runtimes["deleted-chat"].activeTurnId, 8);
         assert!(runtimes["deleted-chat"].responseStream.is_none());
         assert_eq!(runtimes["live-chat"].activeTurnId, 7);
-        assert!(streams[1].upstream.try_emit("still live".into()));
-        assert!(!streams[0].upstream.try_emit("must be closed".into()));
+        assert!(streams[1].try_emit(operit_model::AiResponseStream::AiResponseEvent::text("still live")));
+        assert!(!streams[0].try_emit(operit_model::AiResponseStream::AiResponseEvent::text("must be closed")));
         assert!(deletedFlow.value().is_empty());
         assert_eq!(core.chatHistoryDelegate.currentChatIdFlow.value().as_deref(), Some("live-chat"));
         assert_eq!(core.chatHistoryDelegate.chatHistoryManager.currentChatIdFlow().unwrap().as_deref(), Some("live-chat"));
@@ -4113,7 +4109,7 @@ mod chat_deletion_tests {
         // through partial persistence, including a persistence failure.
         for failSettlement in [false, true] {
             let lease = database.store().beginChatExecution("route-chat").unwrap();
-            let response = SharedAiResponseStream::new_ordered(mutable_shared_stream(usize::MAX), mutable_shared_stream(usize::MAX));
+            let response = SharedAiResponseStream::new();
             let mut turn = ChatRuntime::new();
             turn.activeTurnId = 20;
             turn.executionLease = Some(lease);
@@ -4137,7 +4133,7 @@ mod chat_deletion_tests {
                 assert_eq!(processing.currentTurnToolInvocationCountByChatIdFlow().value()["route-chat"], 1);
                 processing.setChatExecutionStateForTest("observer-chat".into(), ChatExecutionState::idle());
                 assert!(cancellationDatabase.store().beginChatExecution("route-chat").is_err());
-                assert!(!response.upstream.try_emit("late output".into()));
+                assert!(!response.try_emit(operit_model::AiResponseStream::AiResponseEvent::text("late output")));
                 observedSettlement.store(true, std::sync::atomic::Ordering::SeqCst);
                 if failSettlement { Err("partial persistence failed".into()) } else { result }
             });
@@ -4299,11 +4295,12 @@ mod chat_input_menu_summary_tests {
         assert_eq!(summary.currentWindowSize, 1000);
         assert_eq!(summary.breakdown, None);
 
-        // Production sends run on a deep-cloned worker delegate; its updates must reach the Core.
-        let mut workerDelegate = core.getMessageCoordinationDelegate().unwrap().tokenStatisticsDelegate.clone();
-        workerDelegate.setTokenCounts(Some("summary-stale".into()), 111, 22, 6000);
+        // Tool-limit compaction constructs a fresh coordinator from the shared processing delegate.
+        let mut worker = MessageCoordinationDelegate::forBackgroundWork(
+            core.chatHistoryDelegate.clone_for_core(), core.messageProcessingDelegate.clone_for_core());
+        worker.tokenStatisticsDelegate.setTokenCounts(Some("summary-stale".into()), 111, 22, 800);
         let summary = core.chatInputMenuSummary(Some("summary-stale".into())).await.unwrap();
-        assert_eq!(summary.currentWindowSize, 6000);
+        assert_eq!(summary.currentWindowSize, 800);
 
         // A row stuck at zero after failed completion estimates still shows the live estimate.
         core.getMessageCoordinationDelegate().unwrap().tokenStatisticsDelegate.setTokenCounts(

@@ -31,6 +31,62 @@ import 'ThinkingPreviewBuffer.dart';
 import 'ToolDisplayComponents.dart';
 import 'XmlCanvasBlockComponents.dart';
 
+/// Routes persisted thinking and status through the established XML renderer and extension hooks.
+class SemanticMessagePart extends StatelessWidget {
+  const SemanticMessagePart({
+    super.key,
+    required this.part,
+    required this.textColor,
+    required this.isStreaming,
+    required this.splitMarkdownContent,
+    this.markdownEventStream,
+    this.initialThinkingExpanded = false,
+    this.allowExpandedThinkingFullHeight = false,
+  });
+
+  final core_proxy.MessagePart part;
+  final Color textColor;
+  final bool isStreaming;
+  final MarkdownContentSplitter splitMarkdownContent;
+  final Stream<Object>? markdownEventStream;
+  final bool initialThinkingExpanded;
+  final bool allowExpandedThinkingFullHeight;
+
+  /// Projects the declared part kind into the same XML entry used by live message blocks.
+  @override
+  Widget build(BuildContext context) {
+    final tag = switch (part.kind) {
+      core_proxy.MessagePartKind.thinking => 'think',
+      core_proxy.MessagePartKind.status => 'status',
+      _ => throw StateError(
+        'SemanticMessagePart requires thinking or status data',
+      ),
+    };
+    final attributes = part.attributes.entries.map((entry) {
+      final value = entry.value
+          .replaceAll('&', '&amp;')
+          .replaceAll('"', '&quot;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;');
+      return ' ${entry.key}="$value"';
+    }).join();
+    final isClosed =
+        part.kind != core_proxy.MessagePartKind.thinking || !isStreaming;
+    return CustomXmlRenderer(
+      xmlContent:
+          '<$tag$attributes>${part.content}${isClosed ? '</$tag>' : ''}',
+      xmlAttributes: part.attributes,
+      xmlIsClosed: isClosed,
+      xmlMarkdownEventStream: markdownEventStream,
+      isStreaming: isStreaming,
+      textColor: textColor,
+      initialThinkingExpanded: initialThinkingExpanded,
+      allowExpandedThinkingFullHeight: allowExpandedThinkingFullHeight,
+      splitMarkdownContent: splitMarkdownContent,
+    );
+  }
+}
+
 class CustomXmlRenderer extends StatelessWidget {
   const CustomXmlRenderer({
     super.key,
@@ -149,7 +205,7 @@ class CustomXmlRenderer extends StatelessWidget {
         return _ThinkPanel(
           text: parsed.body,
           textColor: textColor,
-          isStreaming: xmlStream != null && !isClosed,
+          isStreaming: isStreaming && !isClosed,
           liveSource: liveXmlSource,
           onBodyActive: onThinkingBodyActive,
           markdownEventStream: xmlMarkdownEventStream,

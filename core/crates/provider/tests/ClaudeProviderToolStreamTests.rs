@@ -35,13 +35,10 @@ fn replay(events: &[Value]) -> String {
             )
             .unwrap();
         if completed {
-            tool_blocks.finish(&mut chunks);
-            if in_thinking {
-                chunks.push("</think>\n".to_string());
-            }
+            tool_blocks.finish(&mut chunks).unwrap();
         }
     }
-    chunks.join("")
+    operit_model::MessagePartCodec::MessagePartCodec::assistantMarkup(&crate::chat::llmprovider::ProviderResponse::response_parts(chunks))
 }
 
 fn tool_start(index: i64, name: &str) -> Value {
@@ -186,21 +183,25 @@ fn blocks_without_index_still_stream() {
     assert!(calls[0].1.contains("README.md"));
 }
 
-/// Truncated arguments must not publish tool markup or hide valid sibling calls.
+/// Truncated arguments are published immediately and stay persistable when final validation fails.
 #[test]
-fn truncated_arguments_are_not_published() {
-    let markup = replay(&[
-        tool_start(0, "incomplete"),
-        tool_delta(0, r#"{"path":"a.txt","content":"half"#),
-        tool_start(1, "complete"),
-        tool_delta(1, r#"{"query":"ready"}"#),
-        tool_start(2, "placeholder"),
-        message_stop(),
-    ]);
-    let calls = parsed_calls(&markup);
-    assert_eq!(calls.len(), 1, "{markup}");
-    assert_eq!(calls[0].0, "complete");
-    assert!(!markup.contains("incomplete") && !markup.contains("placeholder"));
+fn truncated_arguments_are_preserved_but_not_executable() {
+    let mut provider = provider();
+    let mut chunks = Vec::new();
+    let mut blocks = ClaudeToolBlocks::default();
+    let mut usage = Map::new();
+    let mut thinking = false;
+    let mut completed = false;
+    let raw = "{\"path\":\"中文🌙half";
+    for event in std::iter::once(tool_start(0, "read_file")).chain(raw.chars().map(|ch| tool_delta(0, &ch.to_string()))) {
+        provider.process_streaming_event(&event.to_string(), &mut chunks, &mut usage, &mut blocks, &mut thinking, &mut completed).unwrap();
+    }
+    let mut state = operit_model::AiResponseStream::AiResponseState::default();
+    for event in chunks { state.apply(&event).unwrap(); }
+    assert_eq!(state.parts().last().unwrap().content, raw);
+    assert!(state.parts().last().unwrap().incomplete);
+    assert!(blocks.finish(&mut Vec::new()).is_err());
+    assert!(state.apply(&operit_model::AiResponseStream::AiResponseEvent::RoundCommitted).is_err());
 }
 
 /// Duplicate starts cannot overwrite active arguments or replay emitted calls.

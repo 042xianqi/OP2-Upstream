@@ -26,7 +26,7 @@ use operit_model::MessageVariantEntity::MessageVariantEntity;
 /// Sync domain used for SQL-backed chat history operations.
 pub const CHAT_SYNC_DOMAIN: &str = "chat";
 
-const CHAT_SYNC_OPERATION_SCHEMA_VERSION: i32 = 8;
+const CHAT_SYNC_OPERATION_SCHEMA_VERSION: i32 = 9;
 
 const EXPORT_OPERATIONS_SQL: &str = "SELECT opId, originDeviceId, sequence, domain, entityType, entityId, operation, semantics, createdAt, schemaVersion FROM sync_sql_operations AS original WHERE domain=?1 AND originDeviceId=?2 AND sequence>=?3 AND (semantics!='entity_state' OR NOT EXISTS (SELECT 1 FROM sync_sql_operations AS newer WHERE newer.originDeviceId=original.originDeviceId AND newer.domain=original.domain AND newer.entityType=original.entityType AND newer.entityId=original.entityId AND newer.semantics='entity_state' AND newer.sequence>original.sequence)) ORDER BY sequence LIMIT ?4";
 
@@ -134,6 +134,7 @@ impl SqlChatSyncStore {
             tables: &["chats", "messages", "message_variants", "message_parts", "sync_sql_versions"],
             revisions: "SELECT opId,createdAt,originDeviceId,sequence FROM sync_sql_operations UNION SELECT id,business_time,origin,sequence FROM _operit_compacted",
             cleanup: "",
+            migrations: &[CHAT_STRUCTURED_PARTS_MIGRATION],
             restore_schema: None,
         }
     }
@@ -242,7 +243,7 @@ impl SqlChatSyncStore {
             &entityId,
             "upsert",
             SyncOperationSemantics::EntityState,
-            |transaction| Ok(((), extension_transactions::payloadInTransaction(transaction, chatId, timestamp)?)),
+            |transaction| Ok(Some(((), extension_transactions::payloadInTransaction(transaction, chatId, timestamp)?))),
         )?;
         Ok(())
     }
@@ -761,12 +762,12 @@ impl SqlChatSyncStore {
     ) -> Result<SyncOperation, SqlChatSyncStoreError> {
         let (_, operation) =
             self.commitLocalOperation(entityType, entityId, operationName, semantics, |_| {
-                Ok(((), payload))
-            })?;
+                Ok(Some(((), payload)))
+            })?.ok_or_else(|| SqlChatSyncStoreError::Message("Sync operation was skipped".into()))?;
         Ok(operation)
     }
 
-    /// Commits an authoritative mutation and its sync payload in the same transaction.
+    /// Commits a mutation and its sync payload atomically, or skips both when the action returns None.
     fn commitLocalOperation<T, F>(
         &self,
         entityType: &str,
@@ -774,13 +775,13 @@ impl SqlChatSyncStore {
         operationName: &str,
         semantics: SyncOperationSemantics,
         action: F,
-    ) -> Result<(T, SyncOperation), SqlChatSyncStoreError>
+    ) -> Result<Option<(T, SyncOperation)>, SqlChatSyncStoreError>
     where
-        F: FnOnce(&mut SqliteTransaction<'_>) -> Result<(T, ChatSyncPayload), SqliteStoreError>,
+        F: FnOnce(&mut SqliteTransaction<'_>) -> Result<Option<(T, ChatSyncPayload)>, SqliteStoreError>,
     {
         let createdAt = currentTimeMillis()?;
         let result = self.store.transaction(|transaction| {
-            let (result, payload) = action(transaction)?;
+            let Some((result, payload)) = action(transaction)? else { return Ok(None); };
             for chatId in payloadChatIds(&payload) { requireLiveChatId(transaction, chatId)?; }
             let origin = localOrigin(transaction, &self.originDeviceId)?;
             let sequence = sequenceFor(transaction, &origin)? + 1;
@@ -800,39 +801,33 @@ impl SqlChatSyncStore {
             };
             insertOperation(transaction, &operation, &payload)?;
             observeOperation(transaction, &operation)?;
-            Ok((result, operation))
+            Ok(Some((result, operation)))
         })?;
-        publishSyncMutation();
+        if result.is_some() { publishSyncMutation(); }
         Ok(result)
     }
 
-    /// Saves a complete message revision and its sync snapshot before releasing the transaction.
+    /// Skips both persistence and sync recording when the transaction-local guard rejects a write.
     pub(crate) fn mutateMessage<T, F>(
         &self,
         chatId: &str,
         timestamp: i64,
         action: F,
-    ) -> Result<T, SqlChatSyncStoreError>
+    ) -> Result<Option<T>, SqlChatSyncStoreError>
     where
-        F: FnOnce(&mut SqliteTransaction<'_>) -> Result<T, SqliteStoreError>,
+        F: FnOnce(&mut SqliteTransaction<'_>) -> Result<Option<T>, SqliteStoreError>,
     {
-        let (result, _) = self.commitLocalOperation(
-            "message",
-            &format!("{chatId}:{timestamp}"),
-            "upsert",
+        let result = self.commitLocalOperation(
+            "message", &format!("{chatId}:{timestamp}"), "upsert",
             SyncOperationSemantics::EntityState,
             |transaction| {
-                let result = action(transaction)?;
-                let payload = extension_transactions::payloadInTransaction(
-                    transaction,
-                    chatId,
-                    Some(timestamp),
-                )?;
-                Ok((result, payload))
+                let Some(result) = action(transaction)? else { return Ok(None); };
+                let payload = extension_transactions::payloadInTransaction(transaction, chatId, Some(timestamp))?;
+                Ok(Some((result, payload)))
             },
         )?;
-        self.store.notifyInvalidated()?;
-        Ok(result)
+        if result.is_some() { self.store.notifyInvalidated()?; }
+        Ok(result.map(|(value, _)| value))
     }
 
     /// Applies deletions and records their metadata and sync operation atomically.
@@ -862,14 +857,14 @@ impl SqlChatSyncStore {
                     .iter()
                     .map(crate::dao::ChatDao::mapChatEntity)
                     .collect::<Result<_, _>>()?;
-                Ok((
+                Ok(Some((
                     (),
                     ChatSyncPayload {
                         chatRows,
                         deletions,
                         ..ChatSyncPayload::default()
                     },
-                ))
+                )))
             },
         )?;
         self.store.notifyInvalidated()?;
@@ -889,6 +884,15 @@ impl SqlChatSyncStore {
         })
     }
 
+}
+
+/// Declares the same format step used by the physical database upgrade and sealed history.
+pub(crate) const CHAT_STRUCTURED_PARTS_MIGRATION: crate::Transaction::SqlMigration =
+    crate::Transaction::SqlMigration { from: 8, apply: migrateChatParts };
+
+/// Converts the owner's message table through the existing semantic row migration.
+fn migrateChatParts(tx: &mut SqliteTransaction<'_>) -> Result<(), SqliteStoreError> {
+    crate::db::AppDatabase::migrateMessagePartTables(tx, &[("message_parts", "''")])
 }
 
 /// Decodes one versioned chat sync payload into the canonical structured representation.
@@ -1018,7 +1022,7 @@ fn readPartRows(
     query(
             r#"
             SELECT chatId, messageTimestamp, variantIndex, partId, sequence, kind, content,
-                toolCallId, toolName, attributesJson
+                toolCallId, toolName, attributesJson, argumentsJson, providerDataJson, incomplete
             FROM sync_sql_message_part_rows
             WHERE opId = ?1
             ORDER BY chatId, messageTimestamp, variantIndex, sequence
@@ -1039,6 +1043,9 @@ fn readPartRows(
                 content: row.get(6)?,
                 toolCallId: row.get(7)?,
                 toolName: row.get(8)?,
+                arguments: row.get::<_, Option<String>>(10)?.map(|json| serde_json::from_str(&json)).transpose().map_err(|error| SqliteStoreError::Message(error.to_string()))?,
+                providerData: serde_json::from_str(&row.get::<_, String>(11)?).map_err(|error| SqliteStoreError::Message(error.to_string()))?,
+                incomplete: row.get::<_, i64>(12)? != 0,
                 attributes: serde_json::from_str(&attributesJson).map_err(|error| {
                     SqliteStoreError::Message(format!(
                         "invalid sync message-part attributes JSON: {error}"
@@ -1244,10 +1251,10 @@ fn insertMessageSyncRow(
 fn insertPartRows(
     transaction: &mut SqliteTransaction<'_>, parts: &[&MessagePartEntity], opId: Option<&str>,
 ) -> Result<(), SqliteStoreError> {
-    let columns = "chatId,messageTimestamp,variantIndex,partId,sequence,kind,content,toolCallId,toolName,attributesJson";
+    let columns = "chatId,messageTimestamp,variantIndex,partId,sequence,kind,content,toolCallId,toolName,attributesJson,argumentsJson,providerDataJson,incomplete";
     let (table, prefix, placeholders) = match opId {
-        Some(_) => ("sync_sql_message_part_rows", "opId,", "(?,?,?,?,?,?,?,?,?,?,?)"),
-        None => ("message_parts", "", "(?,?,?,?,?,?,?,?,?,?)"),
+        Some(_) => ("sync_sql_message_part_rows", "opId,", "(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"),
+        None => ("message_parts", "", "(?,?,?,?,?,?,?,?,?,?,?,?,?)"),
     };
     // Sixty-four rows keep each statement below 999 parameters.
     for batch in parts.chunks(64) {
@@ -1258,7 +1265,9 @@ fn insertPartRows(
                 .map_err(|error| SqliteStoreError::Message(error.to_string()))?;
             params.extend(sqliteParams![part.chatId, part.messageTimestamp, part.variantIndex,
                 part.partId, part.sequence, messagePartKindLabel(&part.kind), part.content,
-                part.toolCallId, part.toolName, attributes]);
+                part.toolCallId, part.toolName, attributes,
+                part.arguments.as_ref().map(serde_json::to_string).transpose().map_err(|error| SqliteStoreError::Message(error.to_string()))?,
+                serde_json::to_string(&part.providerData).map_err(|error| SqliteStoreError::Message(error.to_string()))?, part.incomplete]);
         }
         let values = vec![placeholders; batch.len()].join(",");
         transaction.execute(&format!("INSERT INTO {table}({prefix}{columns}) VALUES {values}"), params)?;

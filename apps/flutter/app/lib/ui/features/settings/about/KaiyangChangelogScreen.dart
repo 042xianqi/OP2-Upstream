@@ -18,6 +18,18 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.66',
+    date: '2026-12-10',
+    fork: <String>[
+      '同步官方 +66 (fafd132f)，引擎保持 operit.16',
+      '修正 runtime 构建：verify_alpine_node24.py 跟随官方迁移到 tools/runtime/node24/',
+      '版本号 yang0.2.66+80 / preview.67',
+    ],
+    upstream: <String>[
+      'fix(workspace): streamline session navigation and bundle HarmonyOS fonts',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.2.65',
     date: '2026-12-09',
     fork: <String>[

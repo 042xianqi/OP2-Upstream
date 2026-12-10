@@ -398,6 +398,11 @@ const List<_OpenSourceComponent> _openSourceComponents = <_OpenSourceComponent>[
     license: 'MIT',
     description: 'Cross-platform WebView integration.',
   ),
+  _OpenSourceComponent(
+    name: 'HarmonyOS Sans SC',
+    license: 'HarmonyOS Sans',
+    description: 'Default UI font, used under the HarmonyOS Sans Fonts License Agreement. Copyright 2021 Huawei Device Co., Ltd.',
+  ),
 ];
 
 /// Opens an external URI using the platform handler.
@@ -466,7 +471,6 @@ Future<void> _showOpenSourceLicenses(BuildContext context) {
 
 class _KaiyangChangelogEntryRow extends StatelessWidget {
   const _KaiyangChangelogEntryRow();
-  /// Pushes the history route so the about page stays short.
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;

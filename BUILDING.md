@@ -324,7 +324,8 @@ assets, and artifact naming match `build_cli_linux.py`; the release-standard
 x86_64 musl build stays available there. The driver rejects a packaged
 binary that references glibc symbols newer than 2.36.
 
-Prerequisites: `podman` (rootless, preferred) or `docker`. The image is
+Prerequisites: `git`, Python 3, and `podman` (rootless, preferred) or
+`docker`; nothing else has to be installed on the host. The image is
 provisioned by running `containers/debian12/image-setup.sh` in a scratch
 container and committing it, so kernels without the overlayfs module (where
 `podman build` cannot mount its build context) are supported; container
@@ -350,13 +351,18 @@ python3 tools/build_scripts/build_cli_linux_debian12.py \
   --env npm_config_registry=https://registry.npmmirror.com
 ```
 
-Rust is not baked into the image. The driver provisions rustup (toolchain
-version from `RUST_TOOLCHAIN_VERSION`, defaulting to the release-pinned
-1.95.0), the cargo cache, and the pnpm store under the git-ignored
-`tools/release/work/debian12/`, so image rebuilds do not re-download the
-toolchain or crates. The aarch64 target cross-compiles with
-`gcc-aarch64-linux-gnu` and needs no additional sysroot. `--shell` opens the
-container with the same mounts for debugging.
+The container builds a copy of tracked sources, including uncommitted edits,
+under `tools/release/work/debian12/workspace/`. Stage new files with `git add`
+to include them. Host virtualenvs, tool installations and generated assets are
+excluded; the container prepares its own pinned tools and keeps its own caches.
+The driver checks GLIBC symbols using the container's `objdump`.
+Emscripten has no Linux arm64 binaries: build x86_64 first (`--arches all`
+already does this) to populate the shared USearch module before an arm64 build.
+
+Rustup, the pinned toolchain (`RUST_TOOLCHAIN_VERSION`, default `1.95.0`),
+Cargo downloads and pnpm caches live under `tools/release/work/debian12/`.
+Each build explicitly selects the pin. aarch64 uses `gcc-aarch64-linux-gnu` and needs no additional
+sysroot. `--shell` opens the container with the same mounts for debugging.
 
 ## Local CLI Checks
 

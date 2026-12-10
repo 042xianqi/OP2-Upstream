@@ -143,7 +143,7 @@ val selectedOperitRustTargets = selectedOperitRustTargets(operitRustTargets)
 val operitRuntime = providers.gradleProperty("operitRuntime").getOrElse("app")
 require(operitRuntime in setOf("app", "module")) { "Unsupported operitRuntime=$operitRuntime" }
 val operitExternalRuntime = operitRuntime == "module"
-// kaiyang: fork brand id, overridable with -PoperitApplicationId=...
+// kaiyang: fork brand id
 val operitApplicationId: String =
     (findProperty("operitApplicationId") as String?) ?: "app.operit.yang"
 val resolvedAccessibilityApplicationId: String = "$operitApplicationId.accessibility"

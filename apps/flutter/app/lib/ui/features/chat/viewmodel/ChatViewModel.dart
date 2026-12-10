@@ -11,6 +11,7 @@ import '../../../../core/host/SelectedFileInput.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import 'WorkspaceFileModels.dart';
+import '../../../../core/proxy/ToolArguments.dart';
 
 typedef ChatMessageLocatorPreview = core_proxy.ChatMessageLocatorPreview;
 typedef WorkspaceFileChange = core_proxy.WorkspaceFileChange;
@@ -778,7 +779,11 @@ extension ChatMessagePresentation on core_proxy.ChatMessage {
             ..write(part.content)
             ..write('</think>');
         case core_proxy.MessagePartKind.toolCall:
-          if (part.content.isNotEmpty) {
+          if (part.incomplete ||
+              part.content.isNotEmpty ||
+              part.toolName == null ||
+              part.toolCallId == null ||
+              part.arguments == null) {
             markup.write(part.content);
             continue;
           }
@@ -788,14 +793,18 @@ extension ChatMessagePresentation on core_proxy.ChatMessage {
             ..write('" call_id="')
             ..write(_escapeProtocolAttribute(part.toolCallId!))
             ..write('">');
-          final parameterNames = part.attributes.keys.toList(growable: false)
-            ..sort();
+          final arguments = part.arguments!.values;
+          final parameterNames = arguments.keys.toList(growable: false)..sort();
           for (final name in parameterNames) {
             markup
               ..write('<param name="')
-              ..write(_escapeProtocolAttribute(name))
+              ..write(_escapeProtocolAttribute(name));
+            if (arguments[name]!.tag != 'string') markup.write('" type="json');
+            markup
               ..write('">')
-              ..write(part.attributes[name]!)
+              ..write(
+                _escapeProtocolAttribute(arguments[name]!.toDisplayText()),
+              )
               ..write('</param>');
           }
           markup.write('</tool>');
