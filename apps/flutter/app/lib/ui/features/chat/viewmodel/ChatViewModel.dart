@@ -1,3 +1,4 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:async';
@@ -628,10 +629,6 @@ class ChatViewModel {
     return _chat.showLatestMessagesForCurrentChat();
   }
 
-  Future<String> createAndBindWorkspace(String chatId, String name) {
-    return _chat.createAndBindWorkspace(chatId: chatId, name: name);
-  }
-
   Future<void> bindChatToWorkspace(String chatId, String workspace) {
     return _chat.bindChatToWorkspace(chatId: chatId, workspace: workspace);
   }
@@ -728,7 +725,9 @@ class ChatViewModel {
   Future<String> _requiredCurrentChatId() async {
     final chatId = await _chat.currentChatIdFlow().first;
     if (chatId == null || chatId.isEmpty) {
-      throw StateError('当前没有对话');
+      throw StateError(
+        AppLocalizationContext.current.uiChatViewModelRequiredCurrentChatId,
+      );
     }
     return chatId;
   }

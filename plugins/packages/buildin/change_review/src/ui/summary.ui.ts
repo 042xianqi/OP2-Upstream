@@ -2,6 +2,7 @@ import type { ComposeDslContext, ComposeNode } from "../../../../../types/v200/c
 import { fileIcon } from "../icons";
 import { format, text } from "../lang.js";
 import { fileIdentity, reviewForMessage, type ReviewFile, type ReviewMessage } from "../model";
+import { useUndo } from "./undo";
 
 const ROUTE = "toolpkg:com.operit.change_review:ui:workspace";
 
@@ -12,12 +13,14 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
   const [locale] = ctx.useState("locale", "zh");
   const [streaming] = ctx.useState("isStreaming", false);
   const [expanded, setExpanded] = ctx.useState("files-expanded", true);
+  const [workspace] = ctx.useState<string | null>("workspacePath", null);
   const { UI, Modifier: M } = ctx;
   const c = ctx.MaterialTheme.colorScheme;
   const dark = ctx.Theme.getCurrent().brightness === "dark";
   const addedColor = dark ? "#FF8DD3A8" : "#FF267344";
   const removedColor = dark ? "#FFF0A5A0" : "#FFB23D38";
   const files = ctx.useMemo("review", () => message === null || message.sender !== 'ai' || streaming ? [] : reviewForMessage(message), [message, streaming]);
+  const undo = useUndo(ctx, files, workspace);
   if (message === null || message.sender !== "ai" || streaming || files.length === 0) return UI.Spacer({ width: 0, height: 0 });
   const totals = files.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 });
 
@@ -71,8 +74,8 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
     ]),
     UI.Spacer({ width: 8 }),
     UI.Tooltip({ message: text("undo"), waitMillis: 400 },
-      UI.TextButton({ compact: true, contentColor: c.onSurfaceVariant, contentPadding: { horizontal: 6, vertical: 5 },
-        onClick: () => ({ type: "toolpkg.message.rollback" }) }, [
+      UI.TextButton({ compact: true, enabled: !undo.busy, contentColor: c.onSurfaceVariant, contentPadding: { horizontal: 6, vertical: 5 },
+        onClick: undo.open }, [
         UI.Icon({ name: "undo_rounded", size: 15 }),
         UI.Spacer({ width: 6 }),
         UI.Text({ inheritStyle: true, text: text("undo"), fontSize: 11.5 }),
@@ -91,8 +94,9 @@ export default function Summary(ctx: ComposeDslContext): ComposeNode {
         UI.ScrollArea({ thumbVisibility: files.length > 5 },
           UI.Column({ modifier: M.padding(4, 2), fillMaxWidth: true }, files.map(fileRow)))),
     ]) : UI.Spacer({ height: 0 }));
-  return UI.Box({ modifier: M.fillMaxWidth().padding(12, 6, 12, 4) },
+  const card = UI.Box({ modifier: M.fillMaxWidth().padding(12, 6, 12, 4) },
     UI.Card({ themeSurface: "card", material: false, containerColor: c.surfaceContainer,
       shape: { cornerRadius: 10 }, border: { color: c.outlineVariant, alpha: 0.65, width: 0.8 } },
       UI.Column({ fillMaxWidth: true }, [header, body])));
+  return UI.Box({}, [card, undo.dialog]);
 }

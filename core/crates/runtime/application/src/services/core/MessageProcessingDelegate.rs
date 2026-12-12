@@ -280,6 +280,7 @@ async fn collectCoreResponseStream(
                 }
                 publish(AiResponseEvent::RoundCommitted);
             }
+            AiResponseEvent::Timing { .. } => publish(event),
         }
     };
     tokio::select! {
@@ -2581,10 +2582,10 @@ impl MessageProcessingDelegate {
                         {
                             return;
                         }
-                        let mut workerChatHistoryDelegate = completionChatHistoryDelegate
-                            .lock()
-                            .expect("worker chat history mutex poisoned");
                         if workerTurnOptions.persistTurn {
+                            let mut workerChatHistoryDelegate = completionChatHistoryDelegate
+                                .lock()
+                                .expect("worker chat history mutex poisoned");
                             if !completionMessageProcessingDelegate
                                 .lock()
                                 .expect("worker message processing delegate mutex poisoned")
@@ -2646,7 +2647,6 @@ impl MessageProcessingDelegate {
                                 }
                             }
                         }
-                        drop(workerChatHistoryDelegate);
                         let guidanceContinuationTimestamp = if let Some(inbox) = workerGuidanceInbox.as_ref() {
                             let (processingDelegate, executionLease) = {
                                 let delegate = completionMessageProcessingDelegate

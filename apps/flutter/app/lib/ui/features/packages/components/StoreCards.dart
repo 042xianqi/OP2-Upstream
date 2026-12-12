@@ -1,8 +1,10 @@
+import 'package:operit2/l10n/AppLocalization.dart';
 // ignore_for_file: file_names
 
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:operit_ui/operit_ui.dart' show OperitFontWeight;
 
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../market/MarketInstallStateStore.dart';
@@ -43,7 +45,9 @@ class StoreMarketGetButton extends StatelessWidget {
     final update = state == MarketLocalInstallState.updateAvailable;
     final installed = state == MarketLocalInstallState.installed;
     return StoreGetButton(
-      label: update ? '更新' : '获取',
+      label: update
+          ? context.l10n.settingsModelCatalogRetry
+          : context.l10n.uiStoreCardsLabel,
       busy: installState.isInstalling(entry.id),
       done: installed,
       prominent: prominent || update,
@@ -163,7 +167,7 @@ class _MarketV2CornerMark extends StatelessWidget {
                           color: colors.onPrimary,
                           fontSize: size >= 32 ? 10 : 8,
                           height: 1,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                     ),
@@ -229,12 +233,12 @@ class StoreMarketCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w600,
+                fontWeight: OperitFontWeight.bold,
               ),
             ),
             const SizedBox(height: 2),
             Text(
-              publisher.isEmpty ? '社区市场' : publisher,
+              publisher.isEmpty ? context.l10n.uiStoreCardsChildren : publisher,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -308,7 +312,7 @@ class StoreAppRow extends StatelessWidget {
                     '$rank',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: OperitFontWeight.bold,
                       color: rank <= 3
                           ? theme.colorScheme.primary
                           : theme.colorScheme.onSurfaceVariant,
@@ -329,7 +333,7 @@ class StoreAppRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                        fontWeight: OperitFontWeight.bold,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -447,7 +451,7 @@ class StoreFeaturedBanner extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 200,
                       height: 1,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: OperitFontWeight.bold,
                       color: ink.withValues(alpha: dark ? 0.08 : 0.07),
                     ),
                   ),
@@ -458,10 +462,13 @@ class StoreFeaturedBanner extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        '${entry.featured ? '精选' : '推荐'} · ${kind.label}',
+                        context.l10n.uiStoreCardsChildren2(
+                          (entry.featured).toString(),
+                          (kind.label).toString(),
+                        ),
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: ink.withValues(alpha: 0.72),
-                          fontWeight: FontWeight.w600,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -471,7 +478,7 @@ class StoreFeaturedBanner extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleLarge?.copyWith(
                           color: ink,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: OperitFontWeight.bold,
                         ),
                       ),
                       const SizedBox(height: 6),
@@ -493,12 +500,14 @@ class StoreFeaturedBanner extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: <Widget>[
                                 Text(
-                                  publisher.isEmpty ? '社区市场' : publisher,
+                                  publisher.isEmpty
+                                      ? context.l10n.uiStoreCardsChildren
+                                      : publisher,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelLarge?.copyWith(
                                     color: ink,
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: OperitFontWeight.bold,
                                   ),
                                 ),
                                 const SizedBox(height: 2),

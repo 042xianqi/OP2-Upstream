@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.0.0-yang0.2.66+80
+version: 2.0.0-yang0.2.69+81
 
 environment:
   sdk: ^3.10.8
@@ -55,7 +55,7 @@ dependencies:
   printing: ^5.14.3
   audioplayers: ^6.7.0
   video_player: ^2.11.1
-  # Uses the same native video backend for runtime asset data URIs on every OS.
+  # Uses the shared video backend with bounded runtime asset streams.
   fvp:
     path: ../thirdparty/fvp
   path_provider: ^2.1.5
@@ -201,12 +201,17 @@ flutter:
   assets:
     - android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
     - assets/images/operit_avatar.png
+    - assets/images/contributors/
     - assets/model_logos/
     - assets/operit/plugins/buildin/
     - assets/operit/plugins/external/
   fonts:
     - family: HarmonyOS Sans SC
       fonts:
+        - asset: assets/fonts/HarmonyOS_Sans_SC_Thin.ttf
+          weight: 200
+        - asset: assets/fonts/HarmonyOS_Sans_SC_Light.ttf
+          weight: 300
         - asset: assets/fonts/HarmonyOS_Sans_SC_Regular.ttf
           weight: 400
         - asset: assets/fonts/HarmonyOS_Sans_SC_Medium.ttf

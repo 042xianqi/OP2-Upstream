@@ -89,7 +89,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--enforce-lockfile", action="store_true")
     parser.add_argument("--skip-proxy-generation", action="store_true")
     parser.add_argument("--skip-signing", action="store_true")
-    parser.add_argument("--skip-signature-verify", action="store_true", help="fork: skip redundant post-build cert digest compare")
+    parser.add_argument("--skip-signature-verify", action="store_true", help="fork")
     parser.add_argument(
         "--impeller-backend",
         choices=["vulkan", "opengles"],

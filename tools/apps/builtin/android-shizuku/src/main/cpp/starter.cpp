@@ -72,12 +72,12 @@ static void enter_shell() {
 int main(int argc, char **argv) {
     if (argc != 3) return 64;
     const char *apk = argv[1], *manager = argv[2];
-    // kaiyang: accept any "app.operit*" manager package (e.g. app.operit.yang)
+    // kaiyang: accept any app.operit* manager
     bool managerOk = false;
     if (manager != nullptr && strncmp(manager, "app.operit", 10) == 0) {
         managerOk = true;
-        for (const char* c = manager; *c != '\0'; ++c) {
-            if (!(isalnum((unsigned char)*c) != 0 || *c == '.' || *c == '_')) {
+        for (const char* c = manager; *c != 0; ++c) {
+            if (!(isalnum((unsigned char)*c) != 0 || *c == 46 || *c == 95)) {
                 managerOk = false;
                 break;
             }

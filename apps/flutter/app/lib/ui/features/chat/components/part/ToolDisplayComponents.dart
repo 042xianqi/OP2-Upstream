@@ -11,7 +11,7 @@ import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart'
     as core_proxy;
 import 'package:operit2/core/proxy/ToolArguments.dart';
 
-import '../../../../../l10n/generated/app_localizations.dart';
+import 'package:operit2/l10n/AppLocalization.dart';
 import '../../../../common/interactions/ChainedScrollController.dart';
 import '../../../../common/markdown/StreamMarkdownRenderer.dart';
 import 'ChatActivityDisclosure.dart';
@@ -460,9 +460,7 @@ class _ToolCallRowState extends State<ToolCallRow> {
   Widget build(BuildContext context) {
     final presentation = widget.presentation;
     final theme = Theme.of(context);
-    final l10n =
-        AppLocalizations.of(context) ??
-        lookupAppLocalizations(Localizations.localeOf(context));
+    final l10n = context.l10n;
     final title =
         presentation.display?.labelFor(
           Localizations.localeOf(context),
@@ -498,10 +496,10 @@ class _ToolCallRowState extends State<ToolCallRow> {
                   color: color,
                 ),
                 const SizedBox(width: ChatActivityRowStyle.iconGap),
-                Text(title, style: ChatActivityRowStyle.textStyle(context)),
                 if (presentation.target.isNotEmpty) ...[
+                  Text(title, style: ChatActivityRowStyle.textStyle(context)),
                   const SizedBox(width: 8),
-                  Expanded(
+                  Flexible(
                     child: Text(
                       presentation.target,
                       maxLines: 1,
@@ -510,7 +508,15 @@ class _ToolCallRowState extends State<ToolCallRow> {
                     ),
                   ),
                 ] else
-                  const Spacer(),
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ChatActivityRowStyle.textStyle(context),
+                    ),
+                  ),
+                const SizedBox(width: 6),
                 if (widget.isStreaming)
                   const StreamingCursor()
                 else
@@ -524,13 +530,15 @@ class _ToolCallRowState extends State<ToolCallRow> {
                       color: color,
                     ),
                   ),
-                if (presentation.hasDetails)
+                if (presentation.hasDetails) ...[
+                  const SizedBox(width: 2),
                   AnimatedRotation(
                     turns: _expanded ? 0.25 : 0,
                     duration: ChatActivityDisclosure.duration,
                     curve: ChatActivityDisclosure.curve,
                     child: const Icon(Icons.chevron_right, size: 16),
                   ),
+                ],
               ],
             ),
           ),
@@ -641,11 +649,7 @@ class DirectoryListingDisplay extends StatelessWidget {
                 ),
               if (entries.isEmpty)
                 Text(
-                  (AppLocalizations.of(context) ??
-                          lookupAppLocalizations(
-                            Localizations.localeOf(context),
-                          ))
-                      .emptyFolder,
+                  (context.l10n).emptyFolder,
                   style: style.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -751,32 +755,39 @@ class _ToolInlineDetailSurfaceState extends State<ToolInlineDetailSurface> {
         Row(
           children: [
             Expanded(
-              child: InkWell(
-                onTap: () => setState(() => _expanded = !_expanded),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 5),
-                  child: Row(
-                    children: [
-                      AnimatedRotation(
-                        turns: _expanded ? 0.25 : 0,
-                        duration: ChatActivityDisclosure.duration,
-                        curve: ChatActivityDisclosure.curve,
-                        child: Icon(
-                          Icons.chevron_right,
-                          size: 14,
-                          color: color,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: InkWell(
+                  onTap: () => setState(() => _expanded = !_expanded),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: color,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          widget.title,
-                          style: theme.textTheme.labelSmall?.copyWith(
+                        const SizedBox(width: 4),
+                        AnimatedRotation(
+                          turns: _expanded ? 0.25 : 0,
+                          duration: ChatActivityDisclosure.duration,
+                          curve: ChatActivityDisclosure.curve,
+                          child: Icon(
+                            Icons.chevron_right,
+                            size: 14,
                             color: color,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

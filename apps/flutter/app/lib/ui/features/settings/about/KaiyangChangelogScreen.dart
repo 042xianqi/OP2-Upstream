@@ -18,6 +18,18 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.69',
+    date: '2026-12-13',
+    fork: <String>[
+      '同步官方 +69 (2e09e634)，引擎升级至 operit.17',
+      '适配官方 About 页重构（SatinSectionCard）',
+      '版本号 yang0.2.69+81 / preview.68',
+    ],
+    upstream: <String>[
+      'feat(release): automate HarmonyOS uploads through Connect API',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.2.66',
     date: '2026-12-10',
     fork: <String>[
