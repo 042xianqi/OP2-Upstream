@@ -29,6 +29,7 @@ const List<
       '无新的官方同步，仅恢复掉落的 forks 定制',
     ],
   ),
+  (
     version: '2.0.0-yang0.2.70',
     date: '2026-12-13',
     fork: <String>[
