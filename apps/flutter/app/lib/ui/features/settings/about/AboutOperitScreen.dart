@@ -398,6 +398,8 @@ class _AboutHeroContributionStageState
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: <Widget>[
                           _IdentityVersionRow(appVersionFuture: _appVersion),
+                          const SizedBox(height: 12),
+                          const _KaiyangBadge(),
                           const SizedBox(height: 14),
                           _MissionStatementText(
                             description: l10n.aboutAppDescription,
@@ -430,6 +432,8 @@ class _AboutHeroContributionStageState
                   const _FadeHairlineDivider(),
                   const SizedBox(height: 16),
                   _IdentityVersionRow(appVersionFuture: _appVersion),
+                  const SizedBox(height: 12),
+                  const _KaiyangBadge(),
                   const SizedBox(height: 10),
                   _MissionStatementText(description: l10n.aboutAppDescription),
                 ],
@@ -1107,6 +1111,126 @@ class _SpotlightActionPill extends StatelessWidget {
               Icon(Icons.north_east_rounded, size: 11, color: scheme.primary),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Renders the KAIYANG build signature beneath the version line.
+class _KaiyangBadge extends StatelessWidget {
+  /// Creates the fork attribution plate shown under the version line.
+  const _KaiyangBadge();
+
+  /// Brand wordmark shown on the plate.
+  static const String _brand = 'KAIYANG';
+
+  /// Build flavour line under the wordmark.
+  static const String _tagline = 'CUSTOM BUILD';
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // IntrinsicWidth keeps the plate exactly as wide as its content. Without it
+    // a stretch-aligned parent would make the plate span the whole row and the
+    // lettering would look off centre.
+    return Center(
+      child: IntrinsicWidth(
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                Color.alphaBlend(
+                  colorScheme.primary.withValues(alpha: isDark ? 0.22 : 0.10),
+                  colorScheme.surface,
+                ),
+                Color.alphaBlend(
+                  colorScheme.tertiary.withValues(alpha: isDark ? 0.22 : 0.10),
+                  colorScheme.surface,
+                ),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: colorScheme.primary.withValues(alpha: 0.35),
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: colorScheme.primary.withValues(
+                  alpha: isDark ? 0.22 : 0.12,
+                ),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Icon(
+                    Icons.auto_awesome,
+                    size: 18,
+                    color: colorScheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    _brand,
+                    style: textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 5.0,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  _hairline(colorScheme, false),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Text(
+                      _tagline,
+                      style: textTheme.labelSmall?.copyWith(
+                        letterSpacing: 3.0,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  _hairline(colorScheme, true),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Thin gradient rule that fades away from the tagline text.
+  Widget _hairline(ColorScheme colorScheme, bool reversed) {
+    final faded = colorScheme.primary.withValues(alpha: 0.0);
+    final solid = colorScheme.primary.withValues(alpha: 0.55);
+    return Container(
+      width: 26,
+      height: 1,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: reversed ? <Color>[solid, faded] : <Color>[faded, solid],
         ),
       ),
     );

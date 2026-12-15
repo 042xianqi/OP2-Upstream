@@ -18,6 +18,17 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.71',
+    date: '2026-12-15',
+    fork: <String>[
+      '恢复 KAIYANG 品牌牌（关于页，静态渐变边框）',
+      '恢复设置→运行时的工作区文件同步开关（默认关闭）',
+      '版本号 yang0.2.71+83 / preview.70',
+    ],
+    upstream: <String>[
+      '无新的官方同步，仅恢复掉落的 forks 定制',
+    ],
+  ),
     version: '2.0.0-yang0.2.70',
     date: '2026-12-13',
     fork: <String>[
