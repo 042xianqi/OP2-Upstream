@@ -296,13 +296,16 @@ fn config() -> ResolvedModelConfig {
         builtinTools: Vec::new(),
         request: ModelRequestSpec {
             supportsStructuredTools: true,
-            enableClaude1hPromptCache: false,
+            ..ModelRequestSpec::default()
         },
         parameters: Vec::new(),
         thinking: Default::default(),
         thinkingLevel: None,
         summary: Default::default(),
         localRuntime: Default::default(),
+        priceRate: None,
+        rateWindows: Vec::new(),
+        pricingFromOverride: false,
     }
 }
 

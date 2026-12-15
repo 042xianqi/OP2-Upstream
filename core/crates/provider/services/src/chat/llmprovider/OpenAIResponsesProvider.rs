@@ -62,7 +62,6 @@ struct OpenAIResponsesProviderState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageCounts {
     pub totalInputTokens: i64,
-    pub actualInputTokens: i64,
     pub cachedInputTokens: i64,
     pub outputTokens: i64,
 }
@@ -118,9 +117,9 @@ impl OpenAIResponsesProvider {
 
     fn apply_usage_counts(&self, usage: &UsageCounts) {
         if let Ok(mut state) = self.state.lock() {
-            state.inputTokenCount = usage.actualInputTokens;
-            state.cachedInputTokenCount = usage.cachedInputTokens;
-            state.outputTokenCount = usage.outputTokens;
+            state.inputTokenCount = usage.totalInputTokens.max(0);
+            state.cachedInputTokenCount = usage.cachedInputTokens.max(0).min(state.inputTokenCount);
+            state.outputTokenCount = usage.outputTokens.max(0);
         }
     }
 
@@ -191,7 +190,7 @@ impl OpenAIResponsesProvider {
             .expect("OpenAIResponsesProvider state mutex poisoned");
         if state.activeParentGeneration == generation {
             state.reportedUsage = state.activeParent.as_ref().and_then(AIService::reported_token_usage);
-            state.inputTokenCount = usage.actualInputTokens;
+            state.inputTokenCount = usage.totalInputTokens;
             state.cachedInputTokenCount = usage.cachedInputTokens;
             state.outputTokenCount = usage.outputTokens;
             if let Some((cw, r)) = state.activeParent.as_ref().map(|parent| {
@@ -318,7 +317,10 @@ impl OpenAIResponsesProvider {
     }
 
     fn should_attach_prompt_cache_key(&self) -> bool {
-        self.responsesProviderType == "OPENAI_RESPONSES"
+        matches!(
+            self.responsesProviderType.as_str(),
+            "OPENAI_RESPONSES" | "OPENAI_CODEX"
+        )
     }
 
     fn build_prompt_cache_key(
@@ -330,69 +332,11 @@ impl OpenAIResponsesProvider {
             return None;
         }
 
-        let mut anchorParts = Vec::new();
-        let mut assistantOrToolSeen = false;
-
-        for message in messagesArray {
-            let Some(messageObject) = message.as_object() else {
-                continue;
-            };
-            let role = messageObject
-                .get("role")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if role.is_empty() {
-                continue;
-            }
-
-            if role == "assistant" || role == "tool" {
-                assistantOrToolSeen = true;
-                break;
-            }
-
-            if role == "system" || role == "developer" {
-                anchorParts.push(format!(
-                    "{}:{}",
-                    role,
-                    messageObject
-                        .get("content")
-                        .map(Value::to_string)
-                        .unwrap_or_default()
-                ));
-                continue;
-            }
-
-            if role == "user" {
-                anchorParts.push(format!(
-                    "{}:{}",
-                    role,
-                    messageObject
-                        .get("content")
-                        .map(Value::to_string)
-                        .unwrap_or_default()
-                ));
-                break;
-            }
-        }
-
-        if anchorParts.is_empty() && assistantOrToolSeen {
-            if let Some(firstMessage) = messagesArray.first().and_then(Value::as_object) {
-                anchorParts.push(format!(
-                    "{}:{}",
-                    firstMessage
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown"),
-                    firstMessage
-                        .get("content")
-                        .map(Value::to_string)
-                        .unwrap_or_default()
-                ));
-            }
-        }
+        let anchor = messagesArray.iter().find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+            .and_then(|message| message.get("content"));
 
         let mut digestInput = String::new();
-        digestInput.push_str("operit:responses_prompt_cache:v1");
+        digestInput.push_str("operit:responses_prompt_cache:v2");
         digestInput.push_str("|model=");
         digestInput.push_str(&self.modelName);
         digestInput.push_str("|toolCall=");
@@ -403,9 +347,9 @@ impl OpenAIResponsesProvider {
                 digestInput.push_str(toolsJson);
             }
         }
-        for part in anchorParts {
+        if let Some(anchor) = anchor {
             digestInput.push_str("|anchor=");
-            digestInput.push_str(&part);
+            digestInput.push_str(&anchor.to_string());
         }
 
         let digest = Sha256::digest(digestInput.as_bytes());
@@ -465,6 +409,24 @@ pub(crate) fn apply_codex_headers(
     Ok(())
 }
 
+/// Copies the derived prompt cache key into the Codex `session-id` header for cache affinity.
+fn attach_codex_session_header(custom_headers: &mut Vec<(String, String)>, request_body: &Value) {
+    let Some(session_id) = request_body
+        .get("prompt_cache_key")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return;
+    };
+    if custom_headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("session-id"))
+    {
+        return;
+    }
+    custom_headers.push(("session-id".to_string(), session_id.to_string()));
+}
+
 /// Rewrites a Responses body into the shape accepted by the ChatGPT Codex endpoint.
 fn normalize_codex_responses_body(request: &mut Value) {
     let Some(object) = request.as_object_mut() else {
@@ -479,7 +441,6 @@ fn normalize_codex_responses_body(request: &mut Value) {
     object.remove("top_p");
     object.remove("user");
     object.remove("truncation");
-    object.remove("prompt_cache_key");
     object.remove("prompt_cache_options");
     object.remove("prompt_cache_retention");
     if object
@@ -540,41 +501,14 @@ impl OpenAIResponsesPayloadAdapter {
         }
     }
 
+    /// Projects the shared OpenAI usage contract into transport counters.
     pub fn parse_usage_counts(usage: Option<&Value>) -> Option<UsageCounts> {
-        let usage = usage?;
-        let hasInput = usage.get("prompt_tokens").is_some() || usage.get("input_tokens").is_some();
-        let hasOutput =
-            usage.get("completion_tokens").is_some() || usage.get("output_tokens").is_some();
-        let cachedDetails = usage
-            .get("prompt_tokens_details")
-            .or_else(|| usage.get("input_tokens_details"));
-        let hasCached = usage.get("cached_tokens").is_some()
-            || cachedDetails
-                .and_then(|details| details.get("cached_tokens"))
-                .is_some();
-        if !hasInput && !hasOutput && !hasCached {
-            return None;
-        }
-        let totalInputTokens = opt_i64(usage, "prompt_tokens")
-            .or_else(|| opt_i64(usage, "input_tokens"))
-            .unwrap_or(0)
-            .max(0);
-        let outputTokens = opt_i64(usage, "completion_tokens")
-            .or_else(|| opt_i64(usage, "output_tokens"))
-            .unwrap_or(0)
-            .max(0);
-        let cachedInputTokens = cachedDetails
-            .and_then(|details| opt_i64(details, "cached_tokens"))
-            .or_else(|| opt_i64(usage, "cached_tokens"))
-            .unwrap_or(0)
-            .max(0);
-        let actualInputTokens = (totalInputTokens - cachedInputTokens).max(0);
-
+        let usage = super::ProviderUsageNormalizer::openai(usage?)?;
+        let totalInputTokens = usage.totalInputTokens?;
         Some(UsageCounts {
             totalInputTokens,
-            actualInputTokens,
-            cachedInputTokens,
-            outputTokens,
+            cachedInputTokens: usage.cachedInputTokens.unwrap_or(0).min(totalInputTokens),
+            outputTokens: usage.outputTokens.unwrap_or(0),
         })
     }
 
@@ -1127,6 +1061,9 @@ impl AIService for OpenAIResponsesProvider {
         }
         let mut parent = self.parentProvider();
         let requestBody = self.createRequestBodyWithParent(&request, &parent)?;
+        if self.responsesProviderType == "OPENAI_CODEX" {
+            attach_codex_session_header(&mut parent.custom_headers, &requestBody);
+        }
         if request.stream {
             let mut parent_stream = parent.send_prepared_request(request, requestBody).await?;
             let terminalFailure = TerminalFailureState::new();
@@ -1155,11 +1092,11 @@ impl AIService for OpenAIResponsesProvider {
                     if let Some(error) = parentStream.terminal_failure() {
                         producerTerminalFailure.set(error);
                     }
+                    let totalInputTokens = parent.input_token_count();
+                    let cachedInputTokens = parent.cached_input_token_count();
                     provider.finishActiveParent(activeParentGeneration, &UsageCounts {
-                        totalInputTokens: parent.input_token_count()
-                            + parent.cached_input_token_count(),
-                        actualInputTokens: parent.input_token_count(),
-                        cachedInputTokens: parent.cached_input_token_count(),
+                        totalInputTokens,
+                        cachedInputTokens,
                         outputTokens: parent.output_token_count(),
                     });
                 })
@@ -1200,10 +1137,6 @@ impl AIService for OpenAIResponsesProvider {
 
         Ok(response_stream_from_events(parsed.events))
     }
-}
-
-fn opt_i64(value: &Value, key: &str) -> Option<i64> {
-    value.get(key).and_then(Value::as_i64)
 }
 
 /// Adds the official Responses web-search tool declaration once.

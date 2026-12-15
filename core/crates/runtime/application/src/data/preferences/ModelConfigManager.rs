@@ -102,6 +102,8 @@ pub enum ModelConfigError {
     LocalGateway(String),
     #[error("invalid thinking level: {0}")]
     InvalidThinkingLevel(String),
+    #[error("invalid billing config: {0}")]
+    InvalidBillingConfig(String),
     #[error("API key pool error: {0}")]
     ApiKeyPool(String),
     #[error("functional config error: {0}")]
@@ -297,6 +299,14 @@ impl ModelConfigManager {
             let resolver = ModelSpecResolver::new(&provider)?;
             for model in &provider.models {
                 let resolved = resolver.resolve(model);
+                let effectivePricing = operit_model::ProviderQuota::resolve_effective_model_pricing(
+                    resolved.pricing.as_ref(),
+                    resolved.pricingFromOverride,
+                    provider.priceRate,
+                    &provider.rateWindows,
+                    &model.id,
+                    None,
+                );
                 summaries.push(ProviderModelSummary {
                     providerId: provider.id.clone(),
                     providerName: provider.name.clone(),
@@ -305,9 +315,12 @@ impl ModelConfigManager {
                     modelId: model.id.clone(),
                     capabilities: resolved.capabilities,
                     context: resolved.context,
-                    pricing: resolved.pricing,
+                    pricing: effectivePricing,
                     thinking: resolved.thinking.spec,
                     listedName: model.listed.as_ref().and_then(|listed| listed.name.clone()),
+                    inheritedPricing: resolved.inheritedPricing,
+                    hasPricingOverride: resolved.pricingFromOverride,
+                    providerPriceRate: provider.priceRate,
                 });
             }
         }
@@ -443,6 +456,15 @@ impl ModelConfigManager {
             }
         }
         provider.keyRotationMode = "STICKY_FAILOVER".to_string();
+        if let Some(rate) = provider.priceRate {
+            if !rate.is_finite() || rate < 0.0 || rate > 1000.0 {
+                return Err(ModelConfigError::InvalidBillingConfig(
+                    "provider priceRate must be between 0 and 1000".to_string(),
+                ));
+            }
+        }
+        operit_model::ProviderQuota::validate_rate_windows(&provider.rateWindows)
+            .map_err(ModelConfigError::InvalidBillingConfig)?;
         Ok(())
     }
 
@@ -749,10 +771,12 @@ impl ModelConfigManager {
                     context: remoteModel.listed.context.clone(),
                     capabilities: remoteModel.listed.capabilities.clone(),
                     builtinTools: Vec::new(),
-                    request: remoteModel.listed.supportsStructuredTools.map(|supportsStructuredTools| ModelRequestSpec {
-                        supportsStructuredTools,
-                        enableClaude1hPromptCache: false,
-                    }),
+                    request: remoteModel.listed.supportsStructuredTools.map(
+                        |supportsStructuredTools| ModelRequestSpec {
+                            supportsStructuredTools,
+                            ..ModelRequestSpec::default()
+                        },
+                    ),
                     listed: Some(remoteModel.listed.clone()),
                 }),
             ));
@@ -777,50 +801,12 @@ impl ModelConfigManager {
                 .map(|model| resolver.configured(model, AvailableProviderModelSource::Local))
                 .collect());
         }
-        let mut models: Vec<AvailableProviderModel> = Vec::new();
-        let mut seenModelIds = HashSet::new();
+        let mut models = self.fetchRemoteProviderModels(&provider, &resolver, false).await?;
         if provider.providerType != ApiProviderType::OPENAI_CODEX {
-            let providerCatalog = ModelCatalog::provider(&provider.providerTypeId)
-                .map_err(ModelConfigError::ModelListFetch)?;
-            let getter = {
-                let reserveManager = self.clone();
-                let reportManager = self.clone();
-                let reserveId = providerId.to_string();
-                let reportId = reserveId.clone();
-                operit_providers::chat::llmprovider::ApiKeyProvider::KeyGetter::from_callbacks(
-                    Arc::new(move || reserveManager.reserveProviderApiKey(&reserveId).map_err(|error| error.to_string())),
-                    Arc::new(move |key, started, outcome| reportManager.reportProviderApiKey(&reportId, key, started, outcome).map_err(|error| error.to_string())),
-                )
-            };
-            let mut discoveryProvider = provider.clone();
-            if provider.providerType == ApiProviderType::LOCAL_GATEWAY {
-                discoveryProvider.providerType = operit_providers::chat::llmprovider::LocalGatewayTransport::protocol(&provider.endpoint)
-                    .map_err(ModelConfigError::ModelListFetch)?;
-            }
-            let remoteModels = ModelListFetcher::fetch(&discoveryProvider, &providerCatalog, getter)
-                .await
-                .map_err(ModelConfigError::ModelListFetch)?;
-            for remoteModel in remoteModels {
-                if seenModelIds.insert(remoteModel.modelId.to_ascii_lowercase()) {
-                    let listed = ModelSpecResolver::listedSpec(&remoteModel);
-                    models.push(resolver.available(
-                        remoteModel.modelId,
-                        AvailableProviderModelSource::Remote,
-                        listed,
-                    ));
-                }
-            }
-        }
-        // The Codex plan serves no model list; its fixed list is what it serves.
-        let catalogSource = if provider.providerType == ApiProviderType::OPENAI_CODEX {
-            AvailableProviderModelSource::Remote
-        } else {
-            AvailableProviderModelSource::Catalog
-        };
-        for modelId in resolver.catalogModelIds() {
-            if seenModelIds.insert(modelId.to_ascii_lowercase()) {
-                models.push(resolver.available(modelId, catalogSource.clone(), None));
-            }
+            let seen: HashSet<_> = models.iter().map(|model| model.modelId.to_ascii_lowercase()).collect();
+            models.extend(resolver.catalogModelIds().into_iter()
+                .filter(|id| !seen.contains(&id.to_ascii_lowercase()))
+                .map(|id| resolver.available(id, AvailableProviderModelSource::Catalog, None)));
         }
         Ok(models)
     }
@@ -864,53 +850,42 @@ impl ModelConfigManager {
         self.syncProviderModelsWithFetched(providerId, liveModels)
     }
 
-    /// Fetches the provider's live model listing (or fixed list for Codex).
+    /// Fetches the provider's live model listing using its current credentials.
     async fn fetchRemoteProviderModels(
         &self,
         provider: &ProviderProfile,
         resolver: &ModelSpecResolver,
         requireListOperation: bool,
     ) -> Result<Vec<AvailableProviderModel>, ModelConfigError> {
-        // The Codex plan serves no model list; its fixed list is what it serves.
-        if provider.providerType == ApiProviderType::OPENAI_CODEX {
-            return Ok(resolver
-                .catalogModelIds()
-                .into_iter()
-                .map(|modelId| {
-                    resolver.available(modelId, AvailableProviderModelSource::Remote, None)
-                })
-                .collect());
-        }
         let providerCatalog = ModelCatalog::provider(&provider.providerTypeId)
             .map_err(ModelConfigError::ModelListFetch)?;
-        if requireListOperation
-            && !providerCatalog
-                .operations
-                .iter()
-                .any(|operation| operation.operationType == "list_models")
-        {
-            return Err(ModelConfigError::ModelListFetch(format!(
-                "{} does not support fetching a model list",
-                provider.providerTypeId
-            )));
+        if !providerCatalog.operations.iter().any(|op| op.operationType == "list_models") {
+            return if requireListOperation {
+                Err(ModelConfigError::ModelListFetch(format!("{} does not support fetching a model list", provider.providerTypeId)))
+            } else {
+                Ok(Vec::new())
+            };
         }
-        let reserveManager = self.clone();
-        let reportManager = self.clone();
-        let reserveId = provider.id.clone();
-        let reportId = reserveId.clone();
-        let getter = operit_providers::chat::llmprovider::ApiKeyProvider::KeyGetter::from_callbacks(
-            Arc::new(move || {
-                reserveManager
-                    .reserveProviderApiKey(&reserveId)
-                    .map_err(|error| error.to_string())
-            }),
-            Arc::new(move |key, started, outcome| {
-                reportManager
-                    .reportProviderApiKey(&reportId, key, started, outcome)
-                    .map_err(|error| error.to_string())
-            }),
-        );
-        let remoteModels = ModelListFetcher::fetch(provider, &providerCatalog, getter)
+        let mut discoveryProvider = provider.clone();
+        let getter = if provider.providerType == ApiProviderType::OPENAI_CODEX {
+            let (token, account) = crate::services::CodexOAuthService::CodexOAuthService::withStorage(self.storage.clone())
+                .accessForRequest().await.map_err(ModelConfigError::ModelListFetch)?;
+            discoveryProvider.endpoint = providerCatalog.defaultEndpoint.clone();
+            discoveryProvider.customHeaders = serde_json::json!({"ChatGPT-Account-Id": account}).to_string();
+            token.into()
+        } else {
+            if provider.providerType == ApiProviderType::LOCAL_GATEWAY {
+                discoveryProvider.providerType = operit_providers::chat::llmprovider::LocalGatewayTransport::protocol(&provider.endpoint)
+                    .map_err(ModelConfigError::ModelListFetch)?;
+            }
+            let (reserve, report) = (self.clone(), self.clone());
+            let (reserveId, reportId) = (provider.id.clone(), provider.id.clone());
+            operit_providers::chat::llmprovider::ApiKeyProvider::KeyGetter::from_callbacks(
+                Arc::new(move || reserve.reserveProviderApiKey(&reserveId).map_err(|e| e.to_string())),
+                Arc::new(move |key, started, outcome| report.reportProviderApiKey(&reportId, key, started, outcome).map_err(|e| e.to_string())),
+            )
+        };
+        let remoteModels = ModelListFetcher::fetch(&discoveryProvider, &providerCatalog, getter)
             .await
             .map_err(ModelConfigError::ModelListFetch)?;
         let mut seenModelIds = HashSet::new();
@@ -934,6 +909,10 @@ impl ModelConfigManager {
         liveModels: Vec<AvailableProviderModel>,
     ) -> Result<ProviderModelSyncResult, ModelConfigError> {
         let provider = self.getProviderProfile(providerId)?;
+        let codex = provider.providerType == ApiProviderType::OPENAI_CODEX;
+        if codex && liveModels.is_empty() {
+            return Err(ModelConfigError::ModelListFetch("Codex returned no selectable models".into()));
+        }
         let resolver = ModelSpecResolver::new(&provider)?;
         let mut addedCount = 0i32;
         let mut keptCustomCount = 0i32;
@@ -950,28 +929,21 @@ impl ModelConfigManager {
             }
 
             let mut existingById = HashMap::with_capacity(provider.models.len());
-            let mut customModels = Vec::new();
-            for existing in provider.models {
-                if existing.custom {
-                    customModels.push(existing);
-                } else {
-                    if !liveById.contains_key(&existing.id) {
-                        removedModelIds.push(existing.id.clone());
+            let mut nextModels = Vec::new();
+            let mut seenIds = HashSet::new();
+            for mut existing in provider.models {
+                let live = liveById.get(&existing.id);
+                let retainedAlias = codex && live.is_none() && existing.id.strip_suffix("-fast")
+                    .is_some_and(|base| liveById.contains_key(base));
+                if existing.custom || retainedAlias {
+                    if seenIds.insert(existing.id.clone()) {
+                        if let Some(live) = live { existing.listed = live.listed.clone(); }
+                        keptCustomCount += i32::from(existing.custom);
+                        nextModels.push(existing);
                     }
+                } else {
+                    if live.is_none() { removedModelIds.push(existing.id.clone()); }
                     existingById.insert(existing.id.clone(), existing);
-                }
-            }
-
-            let mut nextModels = Vec::with_capacity(customModels.len() + liveModels.len());
-            let mut seenIds = HashSet::with_capacity(customModels.len() + liveModels.len());
-
-            for mut customModel in customModels {
-                if let Some(live) = liveById.get(&customModel.id) {
-                    customModel.listed = live.listed.clone();
-                }
-                if seenIds.insert(customModel.id.clone()) {
-                    keptCustomCount += 1;
-                    nextModels.push(customModel);
                 }
             }
 
@@ -1236,6 +1208,18 @@ impl ModelConfigManager {
     ) -> Result<ModelProfile, ModelConfigError> {
         let mut model = self.getModelProfile(providerId, modelId)?;
         Self::clearSpecOverrides(&mut model);
+        self.updateModelProfile(providerId, model)
+    }
+
+    /// Sets custom pricing for one model or clears it back to catalog/`models.dev` defaults.
+    pub fn updatePricingForModel(
+        &self,
+        providerId: &str,
+        modelId: &str,
+        pricing: Option<operit_model::ModelConfigData::ModelPricing>,
+    ) -> Result<ModelProfile, ModelConfigError> {
+        let mut model = self.getModelProfile(providerId, modelId)?;
+        model.pricingOverride = pricing;
         self.updateModelProfile(providerId, model)
     }
 
@@ -1641,6 +1625,7 @@ impl ModelConfigManager {
         self.validateDynamicProfile(provider)?;
         let resolved = ModelSpecResolver::new(provider)?.resolve(model);
         let pricing = resolved.pricing;
+        let pricingFromOverride = resolved.pricingFromOverride;
         let context = resolved.context;
         let capabilities = resolved.capabilities;
         let builtinTools = model.builtinToolsOverride.clone().unwrap_or_default();
@@ -1676,6 +1661,9 @@ impl ModelConfigManager {
             thinkingLevel,
             summary: model.summary.clone(),
             localRuntime: model.localRuntime.clone(),
+            priceRate: provider.priceRate,
+            rateWindows: provider.rateWindows.clone(),
+            pricingFromOverride,
         })
     }
 
@@ -3471,8 +3459,8 @@ mod tests {
             .unwrap();
         let provider: ProviderProfile = serde_json::from_value(record.clone()).unwrap();
         let model = &provider.models[0];
-        assert!(!model.hasSpecOverrides());
-        assert_eq!(model.requestOverride.enableClaude1hPromptCache, Some(true));
+        assert!(model.hasSpecOverrides());
+        assert_eq!(model.requestOverride.anthropicPromptCachePolicy, Some(operit_model::ModelConfigData::AnthropicPromptCachePolicy::OneHour));
         assert_eq!(store.schemaVersion().unwrap(), 6);
         let _ = fs::remove_dir_all(root);
     }
@@ -3991,7 +3979,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sync_provider_models_handles_fixed_codex_and_rejects_unsupported() {
+    async fn sync_provider_models_requires_codex_auth_and_rejects_unsupported() {
         let root = unique_test_root("sync_codex_and_rejects_unsupported");
         setup_test_runtime(root.clone());
         {
@@ -4002,15 +3990,15 @@ mod tests {
                 Err(ModelConfigError::ModelListFetch(_))
             ));
 
-            let baiduId = manager
+            let unsupportedId = manager
                 .createProvider(
-                    "Baidu Provider".to_string(),
-                    ApiProviderType::BAIDU.name().to_string(),
-                    "https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/completions".to_string(),
+                    "Xunfei Provider".to_string(),
+                    ApiProviderType::XUNFEI.name().to_string(),
+                    "https://spark-api-open.xf-yun.com/v2/chat/completions".to_string(),
                 )
-                .expect("create baidu provider");
+                .expect("create unsupported provider");
             assert!(matches!(
-                manager.syncProviderModels(&baiduId).await,
+                manager.syncProviderModels(&unsupportedId).await,
                 Err(ModelConfigError::ModelListFetch(_))
             ));
 
@@ -4025,15 +4013,19 @@ mod tests {
                 .createProviderModel(&codexId, "custom-codex".to_string())
                 .expect("create custom codex model");
 
-            let syncResult = manager
-                .syncProviderModels(&codexId).await
-                .expect("sync fixed codex catalog");
-            assert!(syncResult.addedCount > 0);
-            assert_eq!(syncResult.keptCustomCount, 1);
-
+            assert!(matches!(
+                manager.syncProviderModels(&codexId).await,
+                Err(ModelConfigError::ModelListFetch(message)) if message.contains("Codex authorization is required")
+            ));
+            let live = || available_model("gpt-codex-new", None);
+            let initial = vec![live(), available_model("gpt-codex-new-fast", None)];
+            assert_eq!(manager.syncProviderModelsWithFetched(&codexId, initial).unwrap().addedCount, 2);
+            assert!(manager.syncProviderModelsWithFetched(&codexId, Vec::new()).is_err());
+            assert_eq!(manager.syncProviderModelsWithFetched(&codexId, vec![live()]).unwrap().removedCount, 0);
             let codex = manager.getProviderProfile(&codexId).expect("codex profile");
             assert!(codex.models.iter().any(|m| m.id == "custom-codex" && m.custom));
-            assert!(codex.models.iter().any(|m| !m.custom));
+            assert!(codex.models.iter().any(|m| m.id == "gpt-codex-new" && !m.custom));
+            assert!(codex.models.iter().any(|m| m.id == "gpt-codex-new-fast" && !m.custom));
 
             let pooled = manager
                 .addProviderAccount(&codexId, "first-account".to_string())

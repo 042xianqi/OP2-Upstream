@@ -18,6 +18,22 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.72',
+    date: '2026-12-16',
+    fork: <String>[
+      '同步官方 d0ddc24109（+63），引擎升级 operit.18',
+      '版本号 yang0.2.72+84 / preview.71',
+    ],
+    upstream: <String>[
+      'feat(remote): add pinned viewport and direct touch control',
+      'feat(core): billing rates / key pool overrides / relay quota probing',
+      'fix(space): preserve local snapshot identity and add node recovery actions',
+      'fix(mcp): persist oversized tool results for paged reads',
+      'fix(sync): allow Core handoff while file downloads are pending',
+      'chore(release): adopt Flutter operit.18 for Android rendering SDK',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.2.71',
     date: '2026-12-15',
     fork: <String>[

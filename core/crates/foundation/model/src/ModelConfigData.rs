@@ -495,20 +495,57 @@ impl Default for LocalModelRuntimeSettings {
     }
 }
 
+/// Explicit cache breakpoints for Anthropic Messages requests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum AnthropicPromptCachePolicy {
+    Disabled,
+    #[default]
+    FiveMinutes,
+    OneHour,
+}
+
+impl<'de> Deserialize<'de> for AnthropicPromptCachePolicy {
+    /// Migrates the former TTL switch at the configuration boundary.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved { Policy(String), Legacy(bool) }
+        match Saved::deserialize(deserializer)? {
+            Saved::Legacy(value) => Ok(Self::from_legacy(value)),
+            Saved::Policy(value) => match value.as_str() {
+                "Disabled" => Ok(Self::Disabled),
+                "FiveMinutes" => Ok(Self::FiveMinutes),
+                "OneHour" => Ok(Self::OneHour),
+                _ => Err(serde::de::Error::unknown_variant(&value, &["Disabled", "FiveMinutes", "OneHour"])),
+            },
+        }
+    }
+}
+
+impl AnthropicPromptCachePolicy {
+    /// The legacy switch selected a TTL, not whether caching was enabled.
+    pub fn from_legacy(one_hour: bool) -> Self {
+        if one_hour {
+            Self::OneHour
+        } else {
+            Self::FiveMinutes
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(non_snake_case)]
 pub struct ModelRequestSpec {
     pub supportsStructuredTools: bool,
-    /// Uses Kotlin's optional one-hour TTL for Claude prompt-cache breakpoints.
-    #[serde(default)]
-    pub enableClaude1hPromptCache: bool,
+    #[serde(default, alias = "enableClaude1hPromptCache")]
+    pub anthropicPromptCachePolicy: AnthropicPromptCachePolicy,
 }
 
 impl Default for ModelRequestSpec {
     fn default() -> Self {
         Self {
             supportsStructuredTools: false,
-            enableClaude1hPromptCache: false,
+            anthropicPromptCachePolicy: AnthropicPromptCachePolicy::default(),
         }
     }
 }
@@ -519,8 +556,8 @@ impl Default for ModelRequestSpec {
 pub struct ModelRequestOverrides {
     #[serde(default)]
     pub supportsStructuredTools: Option<bool>,
-    #[serde(default)]
-    pub enableClaude1hPromptCache: Option<bool>,
+    #[serde(default, alias = "enableClaude1hPromptCache")]
+    pub anthropicPromptCachePolicy: Option<AnthropicPromptCachePolicy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,6 +639,19 @@ pub struct ProviderCatalogEntry {
     pub endpointOptions: Vec<ProviderEndpointOption>,
     pub operations: Vec<ProviderOperationSpec>,
     pub models: Vec<ModelCatalogEntry>,
+    #[serde(default)]
+    pub officialPricingSchedule: Option<OfficialPricingSchedule>,
+}
+
+/// Vendor-supplied time multipliers and excluded dates, relative to its catalog prices.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(non_snake_case)]
+pub struct OfficialPricingSchedule {
+    pub endpointHost: String,
+    pub utcOffsetMinutes: i32,
+    pub rateWindows: Vec<ProviderRateWindow>,
+    #[serde(default)]
+    pub excludedDates: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -752,6 +802,7 @@ impl ModelProfile {
             || self.contextOverride.is_some()
             || !self.capabilitiesOverride.isEmpty()
             || self.requestOverride.supportsStructuredTools.is_some()
+            || self.requestOverride.anthropicPromptCachePolicy.is_some()
             || self.thinkingOverride.is_some()
     }
 }
@@ -764,6 +815,21 @@ pub struct ModelCatalogStatus {
     pub updatedAt: Option<i64>,
     /// Why the last download failed, when it did.
     pub lastError: Option<String>,
+}
+
+/// Time-of-day multiplier rule (e.g., peak 2x or off-peak discount).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(non_snake_case)]
+pub struct ProviderRateWindow {
+    /// Weekdays 0 (Sunday) through 6 (Saturday); empty applies every day.
+    #[serde(default)]
+    pub days: Vec<i32>,
+    pub start: String,
+    pub end: String,
+    pub rate: f64,
+    /// Optional model IDs this window limits to; empty applies to all models.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -785,7 +851,14 @@ pub struct ProviderProfile {
     pub customHeaders: String,
     pub requestLimitPerMinute: i32,
     pub maxConcurrentRequests: i32,
+    /// Default for models without an explicit cache policy.
+    #[serde(default)]
+    pub anthropicPromptCachePolicy: AnthropicPromptCachePolicy,
     pub models: Vec<ModelProfile>,
+    #[serde(default)]
+    pub priceRate: Option<f64>,
+    #[serde(default)]
+    pub rateWindows: Vec<ProviderRateWindow>,
 }
 
 impl ProviderProfile {
@@ -806,7 +879,10 @@ impl ProviderProfile {
             customHeaders: "{}".to_string(),
             requestLimitPerMinute: 0,
             maxConcurrentRequests: 0,
+            anthropicPromptCachePolicy: AnthropicPromptCachePolicy::default(),
             models: Vec::new(),
+            priceRate: None,
+            rateWindows: Vec::new(),
         }
     }
 }
@@ -841,6 +917,12 @@ pub struct ResolvedModelConfig {
     pub thinkingLevel: Option<ThinkingLevel>,
     pub summary: ModelSummarySettings,
     pub localRuntime: LocalModelRuntimeSettings,
+    #[serde(default)]
+    pub priceRate: Option<f64>,
+    #[serde(default)]
+    pub rateWindows: Vec<ProviderRateWindow>,
+    #[serde(default)]
+    pub pricingFromOverride: bool,
 }
 
 impl ResolvedModelConfig {
@@ -866,6 +948,12 @@ pub struct ProviderModelSummary {
     /// what the UI shows in place of the formatted `modelId`.
     #[serde(default)]
     pub listedName: Option<String>,
+    #[serde(default)]
+    pub inheritedPricing: Option<ModelPricing>,
+    #[serde(default)]
+    pub hasPricingOverride: bool,
+    #[serde(default)]
+    pub providerPriceRate: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -906,6 +994,32 @@ pub fn default_deepseek_model() -> ModelProfile {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn anthropic_cache_defaults_and_legacy_ttls() {
+        use super::{AnthropicPromptCachePolicy::*, ModelRequestSpec, ProviderProfile};
+        let mut old = serde_json::to_value(super::default_deepseek_provider()).unwrap();
+        old.as_object_mut()
+            .unwrap()
+            .remove("anthropicPromptCachePolicy");
+        let mut profile: ProviderProfile = serde_json::from_value(old).unwrap();
+        assert_eq!(profile.anthropicPromptCachePolicy, FiveMinutes);
+        for policy in [Disabled, FiveMinutes, OneHour] {
+            profile.anthropicPromptCachePolicy = policy;
+            let json = serde_json::to_value(&profile).unwrap();
+            let saved: ProviderProfile = serde_json::from_value(json).unwrap();
+            assert_eq!(saved.anthropicPromptCachePolicy, policy);
+        }
+        for (legacy, policy) in [(false, FiveMinutes), (true, OneHour)] {
+            let mut request: ModelRequestSpec = serde_json::from_value(serde_json::json!({
+                "supportsStructuredTools": true, "enableClaude1hPromptCache": legacy
+            }))
+            .unwrap();
+            assert_eq!(request.anthropicPromptCachePolicy, policy);
+            request.anthropicPromptCachePolicy = Disabled;
+            assert_eq!(request.anthropicPromptCachePolicy, Disabled);
+        }
+    }
+
     use super::*;
 
     #[test]

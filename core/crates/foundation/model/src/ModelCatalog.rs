@@ -1,14 +1,14 @@
 #[path = "../collects/ModelCatalog.rs"]
 mod ModelCatalogRows;
 
-use std::sync::OnceLock;
+use std::{collections::HashMap, sync::OnceLock};
 
 use crate::BillingMode::BillingMode;
 use crate::ModelConfigData::{
     BuiltinToolExclusivity, BuiltinToolRequestFormat, BuiltinToolType, ModelBuiltinTool,
     ModelCapabilities, ModelCatalogEntry, ModelContextSpec, ModelPricing, ModelRequestSpec,
-    PricingCurrency, ProviderCatalogEntry, ProviderEndpointOption, ProviderOperationResultSpec,
-    ProviderOperationSpec,
+    OfficialPricingSchedule, PricingCurrency, ProviderCatalogEntry, ProviderEndpointOption,
+    ProviderOperationResultSpec, ProviderOperationSpec,
 };
 
 /// Built-in providers: display metadata, endpoints, operations, and fixed model lists.
@@ -23,7 +23,7 @@ const MODEL_CATALOG_PROVIDER_ROWS: &str = r#"
 OPENAI|OpenAI|vendor|OpenAI|OpenAI|OpenAI|OpenAI|OPENAI.svg|false|https://api.openai.com/v1/chat/completions||list_models:GET:/v1/models:$.data:$.id:::::::::::::true
 XAI|xAI|vendor|xAI|xAI|xAI|xAI|XAI.svg|false|https://api.x.ai/v1/chat/completions||list_models:GET:/v1/models:$.data:$.id:::::::::::::true
 OPENAI_RESPONSES|OpenAI Responses|vendor|OpenAI Responses|OpenAI Responses|OpenAI Responses|OpenAI Responses|OPENAI_RESPONSES.svg|false|https://api.openai.com/v1/responses||list_models:GET:/v1/models:$.data:$.id:::::::::::::true
-OPENAI_CODEX|OpenAI Codex|subscription|OpenAI Codex|OpenAI Codex|OpenAI Codex|OpenAI Codex|OPENAI_CODEX.svg|false|https://chatgpt.com/backend-api/codex/responses||
+OPENAI_CODEX|OpenAI Codex|subscription|OpenAI Codex|OpenAI Codex|OpenAI Codex|OpenAI Codex|OPENAI_CODEX.svg|false|https://chatgpt.com/backend-api/codex/responses||list_models:GET:/backend-api/codex/models:$.models:$.slug::::::$.context_window:$.input_modalities~image:false:false::true:true:true
 OPENAI_GENERIC|OpenAI Generic|custom|OpenAI compatible|OpenAI 兼容|Compatible OpenAI|Совместимый с OpenAI|OPENAI_GENERIC.svg|false|||list_models:GET:/v1/models:$.data:$.id:::::::::::::true
 OPENAI_RESPONSES_GENERIC|OpenAI Responses Generic|custom|OpenAI Responses|OpenAI Responses|OpenAI Responses|OpenAI Responses|OPENAI_RESPONSES_GENERIC.svg|false|||list_models:GET:/v1/models:$.data:$.id:::::::::::::true
 ANTHROPIC|Anthropic|vendor|Anthropic|Anthropic|Anthropic|Anthropic|ANTHROPIC.svg|false|https://api.anthropic.com/v1/messages||list_models:GET:/v1/models:$.data:$.id:::::::::::::true
@@ -67,6 +67,27 @@ OTHER|Other|custom|Other|其他|Autre|Другой||false|||list_models:GET:/v1/
 "#;
 
 impl ModelCatalog {
+    /// Reads a vendor's declared pricing schedule from the bundled catalog.
+    pub fn pricingSchedule(providerTypeId: &str) -> Option<&'static OfficialPricingSchedule> {
+        static SCHEDULES: OnceLock<HashMap<String, OfficialPricingSchedule>> = OnceLock::new();
+        let schedules = SCHEDULES.get_or_init(|| {
+            let schedules: HashMap<String, OfficialPricingSchedule> =
+                serde_json::from_str(ModelCatalogRows::MODEL_CATALOG_PRICING_SCHEDULES)
+                    .expect("built-in pricing schedules must parse");
+            for schedule in schedules.values() {
+                crate::ProviderQuota::validate_rate_windows(&schedule.rateWindows)
+                    .expect("built-in pricing windows must be valid");
+                assert!(chrono::FixedOffset::east_opt(schedule.utcOffsetMinutes * 60).is_some());
+                for date in &schedule.excludedDates {
+                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+                        .expect("built-in excluded dates must be valid");
+                }
+            }
+            schedules
+        });
+        schedules.get(providerTypeId)
+    }
+
     pub fn provider(providerTypeId: &str) -> Result<ProviderCatalogEntry, String> {
         providerCatalog()?
             .iter()
@@ -75,7 +96,7 @@ impl ModelCatalog {
             .ok_or_else(|| format!("catalog provider not found: {providerTypeId}"))
     }
 
-    /// Returns the fixed model list of a provider without a model-list endpoint, empty for others.
+    /// Returns supplemental built-in model metadata for the provider.
     #[allow(non_snake_case)]
     pub fn fixedModels(providerTypeId: &str) -> Vec<ModelCatalogEntry> {
         fixedModelRows()
@@ -128,6 +149,7 @@ fn parseProviderRow(line: &str) -> Result<ProviderCatalogEntry, String> {
         endpointOptions: parseEndpointOptions(options)?,
         operations: parseOperations(operations)?,
         models: ModelCatalog::fixedModels(id),
+        officialPricingSchedule: ModelCatalog::pricingSchedule(id).cloned(),
     })
 }
 
@@ -415,9 +437,9 @@ mod tests {
     use super::ModelCatalog;
     use crate::ModelConfigData::ApiProviderType;
 
-    /// Verifies only providers without a model-list endpoint carry a fixed model list.
+    /// Verifies provider translations and supplemental Codex metadata.
     #[test]
-    fn fixed_models_belong_to_providers_without_model_lists() {
+    fn provider_names_and_fixed_model_metadata() {
         for provider in ModelCatalog::providers().unwrap() {
             for locale in ["en", "fr", "ru", "zh"] { assert!(!provider.displayNames[locale].trim().is_empty()); }
         }
