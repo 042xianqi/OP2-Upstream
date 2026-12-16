@@ -12,6 +12,7 @@ import '../logging/ClientLogger.dart';
 import '../proxy/generated/CoreProxyClients.g.dart';
 import '../proxy/generated/CoreProxyModels.g.dart';
 import '../runtime/RuntimeBootstrapManager.dart';
+import '../../data/preferences/UserPreferencesManager.dart';
 
 /// Copies the database daily through the registered persistent directory Host.
 class ChatBackupService extends ChangeNotifier {
@@ -33,6 +34,9 @@ class ChatBackupService extends ChangeNotifier {
   bool _restoring = false;
   bool needsDirectory = false;
   bool promptDeferred = false;
+  /// Remembers an explicit "set up later" across process restarts so the
+  /// blocking directory prompt cannot trap the app on every launch.
+  bool promptSuppressed = false;
   bool directorySelectionFailed = false;
   String? error;
   DateTime? lastSuccess;
@@ -103,6 +107,10 @@ class ChatBackupService extends ChangeNotifier {
     }
     needsDirectory = false;
     promptDeferred = false;
+    if (promptSuppressed) {
+      promptSuppressed = false;
+      unawaited(_persistPromptSuppressed(false));
+    }
     error = null;
     directorySelectionFailed = false;
     notifyListeners();
@@ -172,6 +180,8 @@ class ChatBackupService extends ChangeNotifier {
       _directory = selected;
       needsDirectory = false;
       promptDeferred = false;
+      promptSuppressed = false;
+      unawaited(_persistPromptSuppressed(false));
       error = null;
       directorySelectionFailed = false;
       lastSuccess = null;
@@ -225,10 +235,46 @@ class ChatBackupService extends ChangeNotifier {
     }
   }
 
-  /// Defers setup for this process only, while keeping the unprotected status visible in settings.
+  /// Defers setup for this process and remembers the choice across restarts.
+  /// The unprotected status stays visible in settings so the user can act later.
   void deferDirectoryPrompt() {
     promptDeferred = true;
+    promptSuppressed = true;
     notifyListeners();
+    unawaited(_persistPromptSuppressed(true));
+  }
+  /// Restores a previously deferred directory prompt after a process restart.
+  Future<void> restoreDeferredPrompt() async {
+    if (promptSuppressed) return;
+    try {
+      final stored = await const UserPreferencesManager()
+          .loadChatBackupPromptSuppressed();
+      if (!stored) return;
+      promptSuppressed = true;
+      promptDeferred = true;
+      notifyListeners();
+    } catch (error, stack) {
+      ClientLogger.e(
+        'Chat backup prompt preference failed',
+        tag: 'ChatBackup',
+        error: error,
+        stackTrace: stack,
+      );
+    }
+  }
+  /// Persists the deferred flag so the modal prompt is not shown again.
+  Future<void> _persistPromptSuppressed(bool suppressed) async {
+    try {
+      await const UserPreferencesManager()
+          .saveChatBackupPromptSuppressed(suppressed);
+    } catch (error, stack) {
+      ClientLogger.e(
+        'Chat backup prompt preference failed',
+        tag: 'ChatBackup',
+        error: error,
+        stackTrace: stack,
+      );
+    }
   }
 
   /// Retains actionable failures while keeping the lifecycle observer free of uncaught errors.

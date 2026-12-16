@@ -147,7 +147,10 @@ class _ChatBackupHostState extends State<ChatBackupHost>
     WidgetsBinding.instance.addObserver(this);
     _service.addListener(_changed);
     _timer = Timer.periodic(const Duration(minutes: 5), (_) => _check());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_service.restoreDeferredPrompt());
+      _check();
+    });
   }
 
   /// Prevents periodic work after the normal application route is removed.
@@ -190,7 +193,8 @@ class _ChatBackupHostState extends State<ChatBackupHost>
               fit: StackFit.expand,
               children: [
                 ModalBarrier(
-                  dismissible: false,
+                  dismissible: true,
+                  onDismiss: _service.deferDirectoryPrompt,
                   color: Theme.of(
                     context,
                   ).colorScheme.scrim.withValues(alpha: 0.38),

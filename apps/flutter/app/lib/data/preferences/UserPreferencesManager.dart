@@ -264,6 +264,8 @@ class UserPreferencesManager {
       'chat_scroll_navigator_on_left';
 
   static const String _KEY_SPACE_SYNC_ENABLED = 'space_sync_enabled';
+  static const String _KEY_CHAT_BACKUP_PROMPT_SUPPRESSED =
+      'chat_backup_prompt_suppressed';
   static const String _KEY_LONG_PASTED_TEXT_INPUT_THRESHOLD =
       'long_pasted_text_input_threshold';
 
@@ -351,6 +353,23 @@ class UserPreferencesManager {
       _KEY_SPACE_SYNC_ENABLED: enabled,
     });
     spaceSyncEnabled.value = enabled;
+  }
+  /// Reads the remembered "set up later" choice for the chat backup prompt.
+  /// An unset value means the user has not deferred the directory prompt yet.
+  Future<bool> loadChatBackupPromptSuppressed() async {
+    final values = await _getValues(<String>[
+      _KEY_CHAT_BACKUP_PROMPT_SUPPRESSED,
+    ]);
+    final value = values[_KEY_CHAT_BACKUP_PROMPT_SUPPRESSED];
+    return value == null ? false : _decodeBool(value);
+  }
+
+  /// Persists the deferred directory prompt so it is not shown again after a
+  /// restart; the unprotected status stays visible in settings.
+  Future<void> saveChatBackupPromptSuppressed(bool suppressed) async {
+    await _setValues(<String, Object?>{
+      _KEY_CHAT_BACKUP_PROMPT_SUPPRESSED: suppressed,
+    });
   }
 
   /// Observes and validates the global long-paste settings from the shared store.

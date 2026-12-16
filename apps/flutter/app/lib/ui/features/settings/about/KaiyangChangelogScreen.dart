@@ -18,6 +18,18 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.73',
+    date: '2026-12-16',
+    fork: <String>[
+      '修复设置页被不可关闭的备份目录弹窗遮挡（“稍后设置”现在跨重启生效）',
+      '备份目录提示遮罩改为可点击关闭，不再堵住整个界面',
+      '版本号 yang0.2.73+85 / preview.72',
+    ],
+    upstream: <String>[
+      '无新的官方同步，仅修复备份目录提示遮挡',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.2.72',
     date: '2026-12-16',
     fork: <String>[
