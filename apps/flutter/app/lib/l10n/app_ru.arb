@@ -1,4 +1,5 @@
 {
+  "packageAlreadyExistsMessage": "Это расширение уже существует. Найдите его в управлении расширениями — добавлять его повторно не нужно.",
   "terminalProfileSelect": "Выберите профиль терминала",
   "terminalProfilesUnavailable": "На этом устройстве нет терминалов.",
   "terminalImplementationNative": "Встроенный терминал",
@@ -3976,6 +3977,7 @@
   "marketFilterPeriod": "Временной диапазон",
   "marketFilterUpdatedHelp": "Фильтр по дате контента был в последний раз обновлен.",
   "marketFilterCategory": "Категория",
+  "marketFilterApiVersion": "Версия API",
   "marketFilterAllCategories": "Все категории",
   "marketFilterCategoryRetry": "Категории груза не загружаются.",
   "marketFilterReset": "Сбросить",
@@ -5782,5 +5784,8 @@
   "settingsModelBalanceProtocolLegacyOpenAi": "OpenAI Billing (устар.)",
   "settingsModelBalanceProtocolCustomJson": "Свой HTTP JSON",
   "settingsModelBalanceProtocolOff": "Отключено",
-  "settingsModelBalanceHintNeedKey": "Добавьте API-ключ для проверки"
+  "settingsModelBalanceHintNeedKey": "Добавьте API-ключ для проверки",
+  "chatContextStatsAndDevices": "Статистика контекста и устройства",
+  "toolDetailsExpandHint": "Развернуть сведения об инструменте",
+  "toolDetailsCollapseHint": "Свернуть сведения об инструменте"
 }

@@ -18,6 +18,25 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.74',
+    date: '2026-12-17',
+    fork: <String>[
+      '同步官方 efbd23f63079（+17），引擎升级 operit.19',
+      '版本号 yang0.2.74+86 / preview.73',
+    ],
+    upstream: <String>[
+      'feat(relay): ship 0.2.0 with group, peer and traffic dashboards',
+      'feat: persist chat environment transitions and improve package errors',
+      'Use operit.19 native OHOS WebView composition and synchronized engines',
+      'fix(android): release stale UI endpoints and submit radius transactions safely',
+      'perf(chat): anchor long live thinking and tool groups at the latest activity',
+      'feat: improve marketplace search and API filters, expand image workbench',
+      'fix(markdown): isolate table scrollbars from viewport padding',
+      'fix(android): keep UI automation running with the screen off',
+      'fix(ui): stop table scrollbar inheriting bottom safe-area padding (#710)',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.2.73',
     date: '2026-12-16',
     fork: <String>[

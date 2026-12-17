@@ -1,4 +1,5 @@
 {
+  "packageAlreadyExistsMessage": "This extension already exists. You can find it in extension management; there is no need to add it again.",
   "terminalProfileSelect": "Choose terminal profile",
   "terminalProfilesUnavailable": "No terminals are available on this device.",
   "terminalImplementationNative": "Native terminal",
@@ -3993,6 +3994,7 @@
   "marketFilterPeriod": "Time range",
   "marketFilterUpdatedHelp": "Filter by the date content was last updated.",
   "marketFilterCategory": "Category",
+  "marketFilterApiVersion": "API version",
   "marketFilterAllCategories": "All categories",
   "marketFilterCategoryRetry": "Could not load categories. Retry.",
   "marketFilterReset": "Reset",
@@ -7144,5 +7146,8 @@
   "settingsModelBalanceProtocolLegacyOpenAi": "OpenAI Billing legacy",
   "settingsModelBalanceProtocolCustomJson": "Custom HTTP JSON",
   "settingsModelBalanceProtocolOff": "Disabled",
-  "settingsModelBalanceHintNeedKey": "Add an API key to check balance"
+  "settingsModelBalanceHintNeedKey": "Add an API key to check balance",
+  "chatContextStatsAndDevices": "Context statistics and devices",
+  "toolDetailsExpandHint": "Expand tool details",
+  "toolDetailsCollapseHint": "Collapse tool details"
 }

@@ -1,4 +1,5 @@
 {
+  "packageAlreadyExistsMessage": "该扩展已存在，无需重复添加。请到扩展管理中查看。",
   "terminalProfileSelect": "选择终端配置",
   "terminalProfilesUnavailable": "当前设备没有可用的终端。",
   "terminalImplementationNative": "本机终端",
@@ -3585,6 +3586,7 @@
   "marketFilterPeriod": "时间范围",
   "marketFilterUpdatedHelp": "按最近更新时间筛选内容。",
   "marketFilterCategory": "内容分类",
+  "marketFilterApiVersion": "API 版本",
   "marketFilterAllCategories": "全部分类",
   "marketFilterCategoryRetry": "分类加载失败，重试",
   "marketFilterReset": "重置",
@@ -4941,5 +4943,8 @@
   "settingsModelBalanceProtocolLegacyOpenAi": "OpenAI Billing 兼容",
   "settingsModelBalanceProtocolCustomJson": "自定义 HTTP JSON",
   "settingsModelBalanceProtocolOff": "不查询",
-  "settingsModelBalanceHintNeedKey": "填写 API Key 后即可查询"
+  "settingsModelBalanceHintNeedKey": "填写 API Key 后即可查询",
+  "chatContextStatsAndDevices": "上下文统计与设备",
+  "toolDetailsExpandHint": "展开工具详情",
+  "toolDetailsCollapseHint": "收起工具详情"
 }
