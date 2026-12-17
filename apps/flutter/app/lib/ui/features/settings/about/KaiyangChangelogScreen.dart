@@ -18,6 +18,24 @@ const List<
     kaiyangChangelogEntries = <
         ({String version, String date, List<String> fork, List<String> upstream})>[
   (
+    version: '2.0.0-yang0.2.75',
+    date: '2026-12-17',
+    fork: <String>[
+      '关闭 Impeller 局部重绘（EnablePartialRepaint=false），修复文字变成噪点块、整屏白化与撕裂',
+      '同步官方 4b359faa4e（+10），含新的备份/恢复流程（choice .sqlite 文件）',
+      '版本号 yang0.2.75+87 / preview.74',
+    ],
+    upstream: <String>[
+      'fix(backup): restore selected SQLite files and refresh open chats on iOS',
+      'fix(chat): isolate cross-model reasoning and explain compaction and context limit failures',
+      'feat(relay): release 0.3.0 with reverse ICE negotiation and path statistics',
+      'perf(chat): bound live activity rows and compact Markdown replay',
+      'fix(settings): wrap model badges and provider balance on narrow layouts',
+      'feat(plugins): deploy one ToolPkg to Android Debug and verify the active archive',
+      'feat(ui): stream model actions and live voice corrections through the automation plugin',
+    ],
+  ),
+  (
     version: '2.0.0-yang0.2.74',
     date: '2026-12-17',
     fork: <String>[

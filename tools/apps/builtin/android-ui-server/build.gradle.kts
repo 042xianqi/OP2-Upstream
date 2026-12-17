@@ -23,14 +23,6 @@ android {
     buildTypes.getByName("release") {
         isMinifyEnabled = false
     }
-    // This module reflects into system_server internals by design (Screen-off UI
-    // automation), so Android lint's BlockedPrivateApi check is a false positive
-    // here; it aborts the release build as a fatal error.
-    lint {
-        disable += "BlockedPrivateApi"
-        checkReleaseBuilds = false
-        abortOnError = false
-    }
 }
 
 val frameworkStubs = tasks.register<JavaCompile>("compileWindowFrameworkStubs") {

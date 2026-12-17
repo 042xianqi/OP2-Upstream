@@ -3088,7 +3088,7 @@ dependencies = [
 
 [[package]]
 name = "operit-relay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "operit-relay-protocol",
@@ -3141,7 +3141,7 @@ dependencies = [
 
 [[package]]
 name = "operit-runtime"
-version = "2.0.0-preview.73"
+version = "2.0.0-preview.74"
 dependencies = [
  "aes",
  "arc-swap",

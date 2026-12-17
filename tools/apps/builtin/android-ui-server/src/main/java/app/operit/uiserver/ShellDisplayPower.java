@@ -1,6 +1,5 @@
 package app.operit.uiserver;
 
-import android.annotation.SuppressLint;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.hardware.display.DisplayManager;
@@ -64,7 +63,6 @@ final class ShellDisplayPower implements DisplayManager.DisplayListener {
     }
 
     /** Wakes Android's logical display while keeping its physical output independently powered off. */
-    @SuppressLint("BlockedPrivateApi")
     private void enterDark() throws Exception {
         if (panel == null) {
             Display primary = displays.getDisplay(Display.DEFAULT_DISPLAY);
