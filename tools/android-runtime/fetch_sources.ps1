@@ -28,6 +28,9 @@ $items = @(
     @{
         Name = "talloc-2.4.3"
         Url = "https://www.samba.org/ftp/talloc/talloc-2.4.3.tar.gz"
+        MirrorUrls = @(
+            "https://ftp.samba.org/pub/talloc/talloc-2.4.3.tar.gz"
+        )
         Archive = "talloc-2.4.3.tar.gz"
         Sha256 = "DC46C40B9F46BB34DD97FE41F548B0E8B247B77A918576733C528E83ABD854DD"
         Extracted = "talloc-2.4.3"
@@ -43,23 +46,37 @@ $items = @(
 
 foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
-    Write-Host "Downloading $($item.Name)"
     $candidates = @($item.Url)
     if ($item.MirrorUrls) { $candidates += $item.MirrorUrls }
     $actualSha256 = ""
     $downloaded = $false
-    foreach ($candidate in $candidates) {
-        try {
-            Write-Host "  source: $candidate"
-            Invoke-WebRequest -Uri $candidate -OutFile $archivePath -TimeoutSec 120
-            $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
-            if ($actualSha256 -eq $item.Sha256) {
-                $downloaded = $true
-                break
+    # actions/cache restores tools/android-runtime/downloads, and every archive
+    # there is SHA-256 pinned by this script. Reuse a valid cached copy: the
+    # upstream mirrors (samba.org) are sometimes unreachable and aborting the
+    # whole workflow over them is pointless.
+    if (Test-Path $archivePath) {
+        $cachedSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
+        if ($cachedSha256 -eq $item.Sha256) {
+            Write-Host "Reusing cached $($item.Name)"
+            $actualSha256 = $cachedSha256
+            $downloaded = $true
+        }
+    }
+    if (-not $downloaded) {
+        Write-Host "Downloading $($item.Name)"
+        foreach ($candidate in $candidates) {
+            try {
+                Write-Host "  source: $candidate"
+                Invoke-WebRequest -Uri $candidate -OutFile $archivePath -TimeoutSec 120
+                $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
+                if ($actualSha256 -eq $item.Sha256) {
+                    $downloaded = $true
+                    break
+                }
+                Write-Warning "  SHA256 mismatch from $candidate : $actualSha256"
+            } catch {
+                Write-Warning "  download failed from $candidate : $($_.Exception.Message)"
             }
-            Write-Warning "  SHA256 mismatch from $candidate : $actualSha256"
-        } catch {
-            Write-Warning "  download failed from $candidate : $($_.Exception.Message)"
         }
     }
     if (-not $downloaded) {
