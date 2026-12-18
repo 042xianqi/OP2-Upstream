@@ -36,6 +36,7 @@ import 'WorkspaceOverviewContributionCatalog.dart';
 import 'WorkspaceTabContent.dart';
 import 'WorkspaceTabModels.dart';
 import 'WorkspaceFileOpener.dart';
+import 'WorkspaceFileAccess.dart';
 import 'WorkspaceArtifactOwner.dart';
 import 'WorkspaceArtifactPicker.dart';
 import 'WorkspaceDeviceSessionPicker.dart';
@@ -1854,9 +1855,11 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     final chatId = widget.currentChatId;
     showDialog<void>(
       context: context,
-      builder: (context) => WorkspaceCreateDialog(
+      builder: (dialogContext) => WorkspaceCreateDialog(
         onCreateWorkspace: (name) {
-          if (widget.currentChatId != chatId) throw StateError('当前对话已切换');
+          if (widget.currentChatId != chatId) {
+            throw StateError(dialogContext.l10n.workspaceCurrentChatSwitched);
+          }
           return _createWorkspace(name);
         },
       ),
@@ -2091,8 +2094,10 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       if (!mounted || widget.currentChatId != chatId) return;
       final id = await showDialog<String>(
         context: context,
-        builder: (_) =>
-            WorkspacePickerDialog(workspaces: workspaces, title: '选择现有工作区'),
+        builder: (dialogContext) => WorkspacePickerDialog(
+          workspaces: workspaces,
+          title: dialogContext.l10n.workspaceSelectExisting,
+        ),
       );
       if (!mounted || widget.currentChatId != chatId || id == null) return;
       await widget.chatCore.moveChatToWorkspace(
@@ -2133,18 +2138,24 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       );
       if (!mounted || widget.currentChatId != chatId) return;
       if (missing.isEmpty) {
-        AppToastController.instance.show('共享工作区和非共享工作区均已存在');
+        AppToastController.instance.show(
+          context.l10n.workspaceBothInternalScopesExist,
+        );
         return;
       }
       final shared = await showDialog<bool>(
         context: context,
-        builder: (_) => SimpleDialog(
-          title: const Text('创建内部工作区'),
+        builder: (dialogContext) => SimpleDialog(
+          title: Text(dialogContext.l10n.workspaceCreateInternal),
           children: [
             for (final shared in missing)
               SimpleDialogOption(
-                onPressed: () => Navigator.of(context).pop(shared),
-                child: Text(shared ? '共享工作区' : '非共享工作区'),
+                onPressed: () => Navigator.of(dialogContext).pop(shared),
+                child: Text(
+                  shared
+                      ? dialogContext.l10n.workspaceScopeShared
+                      : dialogContext.l10n.workspaceScopeNonShared,
+                ),
               ),
           ],
         ),
@@ -2362,6 +2373,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
   Future<void> _openFileTab(WorkspaceFileEntry entry) => _session.openFile(
     path: entry.path,
     relativePath: entry.relativePath,
+    inspect: () => WorkspaceFileAccess.inspect(_coreClients, entry.path),
     readText: widget.onReadWorkspaceTextFile,
     resolveOpeners: () => _fileOpeners(entry.path, entry.relativePath),
   );
@@ -2383,9 +2395,13 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     if (path == null) return;
     final chatId = widget.currentChatId;
     try {
+      final address = tab.absolutePath!;
+      final access = await WorkspaceFileAccess.inspect(_coreClients, address);
+      if (!mounted || chatId != widget.currentChatId) return;
       final openers = WorkspaceFileOpener.forFile(
-        path,
-        await _fileOpeners(tab.absolutePath ?? path, path),
+        address,
+        await _fileOpeners(address, path),
+        access.size,
       );
       if (!mounted ||
           !_containsWorkspaceTab(tab) ||
@@ -2408,7 +2424,12 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
           !_containsWorkspaceTab(tab)) {
         return;
       }
-      if (selected.identity == current) return;
+      final previous = tab.fileAccess;
+      final unchanged =
+          previous != null &&
+          previous.size == access.size &&
+          (previous.download == null) == (access.download == null);
+      if (selected.identity == current && unchanged) return;
       final opener = selected.plugin;
       if (_session.dirtyPluginFiles.contains(tab) &&
           (!await _confirmDiscardPluginFile() || !mounted)) {
@@ -2443,7 +2464,11 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       if (index < 0) return;
       setState(() {
         _session.dirtyPluginFiles.remove(tab);
-        tabs[index] = tab.withFileOpener(selected, document);
+        tabs[index] = tab.withFileOpener(
+          selected,
+          document,
+          access: unchanged ? previous : access,
+        );
         _setSelectedIndexForPane(pane, index);
       });
     } catch (error) {
