@@ -201,19 +201,19 @@
              engine autoselection, including its driver blacklist. The Android
              build script sets it through the operitImpellerBackend Gradle
              property. -->
-        <!-- Fork: on Android 14+ (SDK>=34) FlutterLoader defaults to adding
-             `--enable-surface-control` (see FlutterLoader.java:442). The
-             SurfaceView + ImpellerSurface path that it enables drops frames on
-             this device (MIUI/Android 17, Vulkan Impeller): the UI tree updates
-             but the frame count freezes and the screen shows stale/black frames
-             with glyph noise blocks. Force it off. -->
+        <!-- Fork: on Android 14+ (SDK>=34) FlutterLoader defaults to turning on
+             surface control (see FlutterLoader.java:442). The SurfaceView +
+             ImpellerSurface path that it enables drops frames on this device
+             (MIUI/Android 17, Vulkan Impeller): the UI tree updates but the
+             frame count freezes and the screen shows stale/black frames with
+             glyph noise blocks. Force it off. -->
         <meta-data
             android:name="io.flutter.embedding.android.EnableSurfaceControl"
             android:value="false" />
-        <!-- Fork: never let the placeholder resolve to an empty string. An empty
-             value is not null, so FlutterLoader emits `--impeller-backend=` and
-             bypasses the engine's backend autoselection and driver blacklist.
-             Pin OpenGLES Impeller, which the bundled engine ships. -->
+        <!-- Fork: never let this placeholder resolve to an empty string. An empty
+             value is not null, so FlutterLoader emits a bare backend switch and
+             the engine's backend autoselection with its driver blacklist is
+             bypassed. Pin OpenGLES Impeller, which the bundled engine ships. -->
         <meta-data
             android:name="io.flutter.embedding.android.ImpellerBackend"
             android:value="opengles" />
