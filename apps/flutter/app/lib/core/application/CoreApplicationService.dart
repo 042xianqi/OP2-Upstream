@@ -274,9 +274,9 @@ class CoreApplicationService with WidgetsBindingObserver {
     if (!_runtimeManager.runtimeConfigured) return;
     RuntimeHostInteractionSubscriber.install();
     AppNotificationService.instance.initialize();
-    if (_ownsRuntime) {
-      await WorkActivityPresentationService.instance.rebindIdentity();
-    }
+    await WorkActivityPresentationService.instance.rebindIdentity(
+      ownsRuntime: _ownsRuntime,
+    );
   }
 
   /// Serializes process-level Core service startup.
@@ -316,6 +316,9 @@ class CoreApplicationService with WidgetsBindingObserver {
       await _emitVisibility(AppVisibilityService.instance.value);
       if (!_ownsRuntime) {
         AppNotificationService.instance.initialize();
+        await WorkActivityPresentationService.instance.initialize(
+          ownsRuntime: false,
+        );
         return;
       }
       ClientLogger.v(
