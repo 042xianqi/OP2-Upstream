@@ -4100,7 +4100,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "operit-cli"
-version = "2.0.0-preview.78"
+version = "2.0.0-preview.79"
 dependencies = [
  "agent-client-protocol",
  "arboard",
@@ -4640,6 +4640,7 @@ name = "operit-js-bridge"
 version = "2.0.0-preview.17"
 dependencies = [
  "aes 0.8.4",
+ "arc-swap",
  "base64 0.22.1",
  "flate2",
  "getrandom 0.2.17",
@@ -4989,7 +4990,7 @@ dependencies = [
 
 [[package]]
 name = "operit-runtime"
-version = "2.0.0-preview.78"
+version = "2.0.0-preview.79"
 dependencies = [
  "aes 0.8.4",
  "arc-swap",
@@ -5043,6 +5044,7 @@ dependencies = [
 name = "operit-store"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
@@ -5069,6 +5071,7 @@ name = "operit-tools"
 version = "2.0.0-preview.17"
 dependencies = [
  "aes 0.8.4",
+ "arc-swap",
  "async-trait",
  "base64 0.22.1",
  "chrono",
