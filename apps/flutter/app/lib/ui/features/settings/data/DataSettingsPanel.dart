@@ -1,7 +1,6 @@
 // ignore_for_file: file_names
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:file_selector/file_selector.dart';
@@ -16,6 +15,7 @@ import '../../../../core/backup/ChatBackupService.dart';
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/bridge/PlatformCoreProxy.dart';
 import '../../../../core/logging/ClientLogger.dart';
+import '../../../../core/logging/DiagnosticArchive.dart';
 import '../../../../core/logging/DiagnosticLogExporter.dart';
 import '../../../../core/host/FileSaveService.dart';
 import '../../../../core/host/SelectedFileInput.dart' show SelectedFileInput;
@@ -35,11 +35,6 @@ import 'StorageUsagePage.dart';
 
 part 'AdvancedDataTransferSection.dart';
 part 'JsonExportPicker.dart';
-
-const XTypeGroup _diagnosticLogFileTypeGroup = XTypeGroup(
-  label: 'Diagnostic log',
-  extensions: <String>['log', 'txt'],
-);
 
 class DataSettingsPanel extends StatefulWidget {
   const DataSettingsPanel({
@@ -280,6 +275,53 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
     );
   }
 
+  /// Older snapshots need an explicit choice because several devices can own restored records.
+  Future<void> _repairSnapshotOwner() {
+    final l10n = context.l10n;
+    return _runTransfer(
+      l10n.settingsDataRepairOwner,
+      l10n.settingsDataSnapshotImportError,
+      () async {
+        final manager = widget.clients.servicesSnapshotImportManager;
+        final owners = await manager.detachedSnapshotOwners();
+        if (!mounted) return;
+        if (owners.isEmpty) {
+          _showMessage(l10n.settingsDataNoDetachedOwners);
+          return;
+        }
+        final choice = await _reviewTransfer<String>(
+          () => showDialog<String>(
+            context: context,
+            builder: (context) => SimpleDialog(
+              title: Text(l10n.settingsDataRepairOwner),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 8,
+                  ),
+                  child: Text(l10n.settingsDataRepairOwnerHint),
+                ),
+                for (final owner in owners)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, owner),
+                    child: Text(owner),
+                  ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(l10n.cancel),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (!mounted || choice == null) return;
+        await manager.repairSnapshotOwner(sourceNodeId: choice);
+        await platformCoreProxy.restartApplication();
+      },
+    );
+  }
+
   /// Reviews a portable archive and restarts the application after replacing runtime data.
   Future<void> _importRawSnapshot() {
     final l10n = context.l10n;
@@ -297,6 +339,7 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
           widget.clients,
         ).stage(file);
         var restored = false;
+        _SnapshotIdentityChoice? identityChoice;
         try {
           final manifest = await session.completeRaw();
           if (!mounted) return;
@@ -310,7 +353,37 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
             ),
           );
           if (confirmed != true) return;
-          await session.commitRaw();
+
+          final sourceNodeId = manifest.sourceNodeId;
+          if (sourceNodeId != null && sourceNodeId.isNotEmpty) {
+            final topology = await widget
+                .clients
+                .server
+                .runtimeRemoteLinkService
+                .deviceSpaceTopology();
+            if (!mounted) return;
+            final currentNodeId = topology.currentDeviceId;
+            if (sourceNodeId != currentNodeId) {
+              identityChoice = await _reviewTransfer<_SnapshotIdentityChoice>(
+                () => _SnapshotDeviceMismatchDialog.show(
+                  context: context,
+                  sourceNodeId: sourceNodeId,
+                  currentNodeId: currentNodeId,
+                ),
+              );
+              if (identityChoice == null || !mounted) return;
+            }
+          }
+
+          if (identityChoice == _SnapshotIdentityChoice.joinSpace) {
+            widget.onOpenDeviceSpace?.call();
+            return;
+          }
+          if (identityChoice == _SnapshotIdentityChoice.rebind) {
+            await session.commitRawWithRebind();
+          } else {
+            await session.commitRaw();
+          }
           restored = true;
         } finally {
           try {
@@ -319,7 +392,13 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
             if (restored) await platformCoreProxy.restartApplication();
           }
         }
-        if (mounted) _showMessage(l10n.settingsDataSnapshotImported);
+        if (mounted) {
+          if (identityChoice == _SnapshotIdentityChoice.rebind) {
+            _showMessage(l10n.settingsDataSnapshotDeviceMismatchRebindDone);
+          } else {
+            _showMessage(l10n.settingsDataSnapshotImported);
+          }
+        }
       },
     );
   }
@@ -415,19 +494,16 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
       if (!mounted) {
         return;
       }
-      final savedPath = await FileSaveService.saveBytes(
-        bytes: Uint8List.fromList(utf8.encode(exported.text)),
-        name: 'operit-diagnostics-${DateTime.now().millisecondsSinceEpoch}.log',
-        mimeType: 'text/plain',
-        acceptedTypeGroups: const <XTypeGroup>[_diagnosticLogFileTypeGroup],
+      final saved = await saveDiagnosticArchive(
+        logs: {'diagnostics.log': exported.text},
+        errors: exported.sourceErrors,
       );
-      if (savedPath == null || !mounted) {
-        return;
-      }
+      if (saved == null || !mounted) return;
+      final savedPath = saved.path;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            exported.isPartial
+            saved.partial
                 ? l10n.settingsDataLogsExportPartial(savedPath)
                 : l10n.savedTo(savedPath),
           ),
@@ -772,6 +848,12 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
           icon: Icons.folder_zip_outlined,
           title: l10n.settingsDataImportRawSnapshot,
           onTap: _importRawSnapshot,
+        ),
+        const SizedBox(height: 8),
+        _action(
+          icon: Icons.link_outlined,
+          title: l10n.settingsDataRepairOwner,
+          onTap: _repairSnapshotOwner,
         ),
       ],
     );
@@ -1695,6 +1777,66 @@ class _StorageRootEditField extends StatelessWidget {
         fontSize: 13,
         letterSpacing: 0,
       ),
+    );
+  }
+}
+
+enum _SnapshotIdentityChoice { rebind, joinSpace, skip }
+
+/// Warns that a snapshot's source device no longer matches this device and lets
+/// the user rebind, join the source device space, or restore without changes.
+class _SnapshotDeviceMismatchDialog extends StatelessWidget {
+  const _SnapshotDeviceMismatchDialog({
+    required this.sourceNodeId,
+    required this.currentNodeId,
+  });
+
+  final String sourceNodeId;
+  final String currentNodeId;
+
+  static Future<_SnapshotIdentityChoice?> show({
+    required BuildContext context,
+    required String sourceNodeId,
+    required String currentNodeId,
+  }) {
+    return showDialog<_SnapshotIdentityChoice>(
+      context: context,
+      builder: (context) => _SnapshotDeviceMismatchDialog(
+        sourceNodeId: sourceNodeId,
+        currentNodeId: currentNodeId,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AlertDialog(
+      title: Text(l10n.settingsDataSnapshotDeviceMismatchTitle),
+      scrollable: true,
+      content: Text(
+        l10n.settingsDataSnapshotDeviceMismatchMessage(
+          sourceNodeId,
+          currentNodeId,
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(_SnapshotIdentityChoice.skip),
+          child: Text(l10n.settingsDataSnapshotDeviceMismatchSkip),
+        ),
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(_SnapshotIdentityChoice.joinSpace),
+          child: Text(l10n.settingsDataSnapshotDeviceMismatchJoinSpace),
+        ),
+        FilledButton(
+          onPressed: () =>
+              Navigator.of(context).pop(_SnapshotIdentityChoice.rebind),
+          child: Text(l10n.settingsDataSnapshotDeviceMismatchRebind),
+        ),
+      ],
     );
   }
 }

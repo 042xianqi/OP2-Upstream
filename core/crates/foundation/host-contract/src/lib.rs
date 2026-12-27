@@ -2634,7 +2634,7 @@ pub trait RuntimeSqliteHost: Send + Sync {
     fn openSqliteDatabase(&self, path: &str) -> HostResult<Box<dyn RuntimeSqliteConnection>>;
 }
 
-pub trait HostRuntimeEventRegistration: Send {}
+pub trait HostRuntimeEventRegistration: Send + Sync {}
 
 pub trait HostRuntimeEventHost: Send + Sync {
     fn startHostRuntimeEventStream(
@@ -3657,6 +3657,19 @@ pub trait ToastHost: Send + Sync {
 }
 
 pub trait ClipboardHost: Send + Sync {
+    /// Resolves the file at the clipboard host boundary and returns the committed revision.
+    fn setClipboardFile(&self, file: &dyn FileSource, cut: bool) -> HostOperationFuture<'_, i64> {
+        match file.nativePath() {
+            Ok(path) => self.setClipboardFilePath(path, cut),
+            Err(error) => Box::pin(std::future::ready(Err(error))),
+        }
+    }
+
+    /// Publishes a native file reference on hosts with a shell clipboard.
+    fn setClipboardFilePath(&self, _path: String, _cut: bool) -> HostOperationFuture<'_, i64> {
+        Box::pin(std::future::ready(Err(HostError::new("File clipboard is unavailable"))))
+    }
+
     /// Replaces the system clipboard text and returns the stored text.
     fn setClipboardText(&self, text: &str) -> HostOperationFuture<'_, String>;
 }

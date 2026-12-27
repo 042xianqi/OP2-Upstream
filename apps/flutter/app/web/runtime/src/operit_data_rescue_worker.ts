@@ -405,7 +405,7 @@ function readSecrets(): Record<string, string> {
 }
 
 /** Builds a replacement index while retaining all non-snapshot records and their original extents. */
-function publicationIndex(journal: Journal, index: RuntimeIndex): { bytes: Uint8Array; end: number } {
+function publicationIndex(journal: Journal, index: RuntimeIndex): { bytes: Uint8Array<ArrayBuffer>; end: number } {
   const paths = new Set(runtimePaths(index));
   const excluded = excludedPaths(index);
   const records = new Map<string, RuntimeExtent>();
@@ -436,7 +436,7 @@ function publicationIndex(journal: Journal, index: RuntimeIndex): { bytes: Uint8
 }
 
 /** Atomically replaces a file after its full content has been written. */
-async function replaceFile(file: FileHandle, bytes: Uint8Array): Promise<void> {
+async function replaceFile(file: FileHandle, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
   const output = await file.createWritable();
   try { await output.write(bytes); }
   catch (error) { await output.abort(); throw error; }
@@ -629,6 +629,18 @@ async function execute(request: Record<string, unknown>, local: Record<string, s
     return publish(publication);
   }
   const identityId = selectedIdentity(request.identityId);
+  if (operation === 'diagnosticLogs') {
+    try {
+      const storage = await packedStorage(await identityDirectory(identityId, false));
+      const record = storage?.index.records.find(([key]) => key === `${runtimeStoragePrefix}runtime/logs/operit.log`);
+      if (!record) return { coreError: 'No persisted Core log' };
+      const { offset, byteLength } = record[1];
+      const file = await storage.dataFile.getFile();
+      const skip = Math.max(0, byteLength - 1024 * 1024);
+      const tail = await file.slice(offset + skip, offset + byteLength).text();
+      return { core: (skip ? '[Earlier log entries omitted]\n' : '') + tail };
+    } catch (error) { return { coreError: String(error) }; }
+  }
   if (operation === 'finishPublication') {
     if (!publicationReady || publication?.identityId !== identityId) throw new Error('Publication is not ready for this identity');
     await maintenance.removeEntry('commit.json');

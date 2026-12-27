@@ -1,3 +1,4 @@
+use crate::core::application::NodeIdentityReplacement;
 use std::io::{Seek, Write};
 use std::sync::Arc;
 
@@ -5,6 +6,7 @@ use operit_data_rescue::secrets::{PortableSecrets, SYSTEM_SECRETS};
 use operit_data_rescue::{archive, secrets, RescueFile, RescueManifest};
 
 use operit_host_api::{HostSecretStore, RuntimeStorageHost, RuntimeStorageWriteHost};
+use operit_store::CoreNodeIdentityStore::CoreNodeIdentityStore;
 use operit_util::RuntimeStorageLayout;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
@@ -19,6 +21,9 @@ pub struct RawSnapshotManifest {
     pub formatVersion: i32,
     pub createdAt: i64,
     pub includes: Vec<String>,
+    /// CoreNode id that produced the snapshot, when the archive records it.
+    /// Older snapshots leave this empty, which callers treat as "unknown".
+    pub sourceNodeId: Option<String>,
 }
 
 /// Exports, restores, and inspects raw runtime storage snapshots.
@@ -57,10 +62,16 @@ impl RawSnapshotBackupManager {
             byte_length: secretBytes.len() as u64,
             sha256: String::new(),
         });
+        // Identity is host-private and optional for portable exports from offline storage.
+        let sourceNodeId = CoreNodeIdentityStore::new(self.storageHost.clone()).identity().ok().map(|id| id.nodeId);
         archive::write_archive_with_skips(
             output,
             SNAPSHOT_LAYOUT,
-            |_| Ok(serde_json::json!({"createdAt": operit_host_api::TimeUtils::currentTimeMillis(), "skippedFiles": skipped})),
+            |_| Ok(serde_json::json!({
+                "createdAt": operit_host_api::TimeUtils::currentTimeMillis(),
+                "skippedFiles": skipped,
+                "sourceNodeId": sourceNodeId,
+            })),
             files,
             |path, offset, length| {
                 if path == SYSTEM_SECRETS {
@@ -91,6 +102,11 @@ impl RawSnapshotBackupManager {
         &self,
         source: Arc<dyn ArchiveSource>,
     ) -> Result<(), String> {
+        self.restoreWithIdentity(source, false)
+    }
+
+    /// Validate the archive and destination before staging a restart or replacing files.
+    pub(crate) fn restoreWithIdentity(&self, source: Arc<dyn ArchiveSource>, rebind: bool) -> Result<(), String> {
         let (mut zip, manifest) = self.openSnapshot(source)?;
         let secretFile = manifest
             .files
@@ -112,6 +128,23 @@ impl RawSnapshotBackupManager {
         if shared && imported != secrets::read_secrets(self.secretStore.as_deref())? {
             return Err("The snapshot's Host secrets differ from the secrets shared by other identities".into());
         }
+        let identity = CoreNodeIdentityStore::new(self.storageHost.clone());
+        if rebind {
+            let owner = manifest.metadata.get("sourceNodeId").and_then(serde_json::Value::as_str)
+                .ok_or("Snapshot has no source node identity")?;
+            NodeIdentityReplacement::prepareSnapshotRebind(self.storageHost.clone(), owner.to_owned())?;
+        }
+        let result = self.installFiles(&mut zip, &manifest).and_then(|()| {
+            if shared { Ok(()) } else { secrets::restore_secrets(&imported, self.secretStore.as_deref()) }
+        });
+        if rebind && result.is_err() {
+            NodeIdentityReplacement::clearSnapshotRebind(&identity)?;
+        }
+        result
+    }
+
+    /// Stream the validated files to destination storage while preserving host-private state.
+    fn installFiles(&self, zip: &mut ZipArchive<ArchiveSourceReader>, manifest: &RescueManifest) -> Result<(), String> {
         self.clearSnapshotDirectory(RuntimeStorageLayout::RUNTIME_ROOT_DIR_PATH)?;
         for file in manifest
             .files
@@ -122,7 +155,7 @@ impl RawSnapshotBackupManager {
                 .storageWriteHost
                 .createWriteSession(&file.path)
                 .map_err(|error| error.to_string())?;
-            let result = archive::read_payload(&mut zip, file, |chunk| {
+            let result = archive::read_payload(zip, file, |chunk| {
                 writer.writeChunk(chunk).map_err(|error| error.to_string())
             });
             if let Err(error) = result {
@@ -133,8 +166,7 @@ impl RawSnapshotBackupManager {
             }
             writer.commit().map_err(|error| error.to_string())?;
         }
-        if shared { return Ok(()); }
-        secrets::restore_secrets(&imported, self.secretStore.as_deref())
+        Ok(())
     }
 
     /// Reads snapshot manifest metadata from a range-readable source without writing storage.
@@ -156,6 +188,11 @@ impl RawSnapshotBackupManager {
                 .filter(|file| file.path != SYSTEM_SECRETS)
                 .map(|file| file.path)
                 .collect(),
+            sourceNodeId: manifest
+                .metadata
+                .get("sourceNodeId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
         })
     }
 
@@ -292,8 +329,8 @@ mod tests {
         serde_json::to_vec(&json!({"format":"operit.preferences.encryption.key","version":1,"algorithm":"XChaCha20Poly1305","keyId":"snapshot-test-key","key":base64::engine::general_purpose::STANDARD_NO_PAD.encode([9u8;32])})).unwrap()
     }
 
-    #[test]
-    fn snapshot_restores_copied_markers_with_or_without_existing_sync_state() {
+    #[tokio::test]
+    async fn snapshot_restores_copied_markers_with_or_without_existing_sync_state() {
         for includeSync in [false, true] {
             let source = Fixture::new();
             let output = "runtime/data/chat_outputs/chat";
@@ -307,7 +344,7 @@ mod tests {
             assert!(!source.host.exists(&policy).unwrap());
             if includeSync {
                 assert_eq!(WorkspaceFileSyncStore::new(source.host.clone(), RUNTIME_SYNC_DIR_PATH)
-                    .scan().unwrap(), 2);
+                    .inventory().await.scan().unwrap(), 2);
             }
             let destination = Fixture::new();
             destination.manager()
@@ -320,19 +357,19 @@ mod tests {
             let workspace =
                 WorkspaceFileSyncStore::new(destination.host.clone(), RUNTIME_SYNC_DIR_PATH);
             // Archive restore assigns new file times; re-inventory once, then stay idle.
-            assert_eq!(workspace.scan().unwrap(), 2);
+            assert_eq!(workspace.inventory().await.scan().unwrap(), 2);
             let journal = SyncOperationStore::new(destination.host.clone(), RUNTIME_SYNC_DIR_PATH);
             let operations = journal.operationsSince(&SyncClock::empty(), &[], 100).unwrap();
             let versions = journal.shouldApplyOperations(&operations).unwrap();
             for _ in 0..5 {
                 assert_eq!(WorkspaceFileSyncStore::new(destination.host.clone(), RUNTIME_SYNC_DIR_PATH)
-                    .scan().unwrap(), 0);
+                    .inventory().await.scan().unwrap(), 0);
             }
             assert_eq!(journal.operationsSince(&SyncClock::empty(), &[], 100).unwrap(), operations);
             assert_eq!(journal.shouldApplyOperations(&operations).unwrap(), versions);
 
             // Subsequent application writes and another device restore use the same path.
-            workspace.trackPaths(&[&database], || {
+            workspace.inventory().await.trackPaths(&[&database], || {
                 destination.host.writeBytes(&database, b"edited copied file")
                     .map_err(|error| error.to_string())
             }).unwrap();
@@ -344,8 +381,8 @@ mod tests {
             assert_eq!(next.host.readBytes(&marker).unwrap(), markerBytes);
             assert!(!next.host.exists(&policy).unwrap());
             let restoredWorkspace = WorkspaceFileSyncStore::new(next.host.clone(), RUNTIME_SYNC_DIR_PATH);
-            assert_eq!(restoredWorkspace.scan().unwrap(), 2);
-            assert_eq!(restoredWorkspace.scan().unwrap(), 0);
+            assert_eq!(restoredWorkspace.inventory().await.scan().unwrap(), 2);
+            assert_eq!(restoredWorkspace.inventory().await.scan().unwrap(), 0);
         }
     }
 
@@ -444,7 +481,10 @@ mod tests {
             "runtime/identity.json",profiles, identity, node];
         for path in private { target.host.writeBytes(path, b"local").unwrap(); }
         let source = Arc::new(BytesSource(output.into_inner()));
-        assert_eq!(target.manager().inspectSnapshotSource(source.clone()).unwrap().includes, vec!["runtime/data/record"]);
+        let manifest = target.manager().inspectSnapshotSource(source.clone()).unwrap();
+        assert_eq!(manifest.includes, vec!["runtime/data/record"]);
+        assert_eq!(manifest.sourceNodeId, None);
+        assert!(target.manager().restoreWithIdentity(source.clone(), true).is_err());
         target.manager().restoreSnapshotSource(source.clone()).unwrap();
         assert_eq!(target.host.readBytes("runtime/data/record").unwrap(), b"portable data");
         for path in private { assert_eq!(target.host.readBytes(path).unwrap(), b"local"); }
@@ -717,7 +757,46 @@ mod tests {
         assert!(error.contains("does not support"), "{error}");
     }
 
-    /// Rejects the removed raw snapshot format without changing destination files or keys.
+    /// Records the exporting CoreNode id so a restore can detect a changed identity.
+    #[test]
+    fn snapshot_records_source_node_identity() {
+        let source = Fixture::new();
+        let nodeId = CoreNodeIdentityStore::new(source.host.clone())
+            .initialize()
+            .unwrap()
+            .nodeId;
+        let manifest = source
+            .manager()
+            .inspectSnapshotSource(Arc::new(BytesSource(source.export())))
+            .unwrap();
+        assert_eq!(manifest.sourceNodeId.as_deref(), Some(nodeId.as_str()));
+    }
+
+    /// Restore a real archive, restart, then read the same routing and VFS owners used by tools.
+    #[test]
+    fn snapshot_rebind_preserves_destination_identity_and_peer_routes() {
+        use operit_store::CoreNodeBindingStore::CoreNodeBindingStore;
+        use operit_store::repository::WorkspacePreferenceStore::WorkspacePreferenceStore;
+        let source = Fixture::new();
+        let origin = CoreNodeIdentityStore::new(source.host.clone()).initialize().unwrap().nodeId;
+        let bindings = CoreNodeBindingStore::new(source.host.clone()).unwrap();
+        bindings.create("local-chat", &origin).unwrap();
+        bindings.create("peer-chat", "core-peer").unwrap();
+        let workspace = operit_model::Workspace::Workspace::fromSingleFolder(
+            "Mount".into(), "Mount".into(), operit_vfs::VfsPath::nodePath(&origin, "/virtual/local/project"), 1);
+        WorkspacePreferenceStore::withStorage(source.host.clone()).upsert(workspace.clone()).unwrap();
+        drop(bindings);
+        let target = Fixture::new();
+        let local = CoreNodeIdentityStore::new(target.host.clone()).initialize().unwrap().nodeId;
+        target.manager().restoreWithIdentity(Arc::new(BytesSource(source.export())), true).unwrap();
+        NodeIdentityReplacement::completeSnapshotRebind(target.host.clone()).unwrap();
+        let routes = CoreNodeBindingStore::new(target.host.clone()).unwrap();
+        assert_eq!(routes.binding("local-chat").unwrap().nodeId, local);
+        assert_eq!(routes.binding("peer-chat").unwrap().nodeId, "core-peer");
+        let mount = WorkspacePreferenceStore::withStorage(target.host.clone()).getById(&workspace.id).unwrap().unwrap();
+        assert_eq!(operit_vfs::VfsPath::localPath(&mount.folders[0].path, Some(&local)), Some("/virtual/local/project"));
+    }
+
     #[test]
     fn snapshot_rejects_legacy_format_before_restore() {
         let destination = Fixture::new();

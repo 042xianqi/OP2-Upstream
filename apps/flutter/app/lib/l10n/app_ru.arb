@@ -1204,6 +1204,11 @@
   "settingsModelFrequencyPenaltyDescription": "Чем чаще токен повторялся, тем ниже вероятность его выбора.",
   "settingsModelRepetitionPenalty": "Штраф за повторение",
   "settingsModelRepetitionPenaltyDescription": "Далее уменьшается повторный выход. 1.0 означает отсутствие штрафа.",
+  "settingsModelRequestCompression": "Сжатие запроса",
+  "settingsModelUncompressed": "Без сжатия",
+  "settingsModelGzipHint": "Включайте, только если провайдер или прокси принимает gzip.",
+  "settingsModelConnectTimeout": "Подключение (с)",
+  "settingsModelReadTimeout": "Чтение (с)",
   "settingsModelRequestLimit": "Запросы в минуту",
   "settingsModelMaxConcurrent": "Максимум одновременных запросов",
   "settingsModelContextLength": "Длина контекста",
@@ -1989,7 +1994,7 @@
   "settingsAppearanceLivePreviewAiSample": "Я составила список основных задач, и мы готовы начать.",
   "settingsAppearanceLivePreviewThinkingSample": "Анализ контекста и приоритетов расписания.",
   "settingsDataLogsSection": "Диагностические журналы",
-  "settingsDataLogsDescription": "Журналы приложения и Core в одном файле. Проверьте личные данные перед отправкой.",
+  "settingsDataLogsDescription": "Сохранить в ZIP недавние журналы приложения и Core, доступные отчёты о сбоях и дампы памяти. Проверьте личные данные перед отправкой.",
   "settingsDataExportLogs": "Экспорт диагностических журналов",
   "settingsDataLogsExporting": "Экспорт бревен...",
   "settingsDataLogsExportError": "Экспорт логарифма не удался: {error}",
@@ -2329,6 +2334,25 @@
     }
   },
   "settingsDataSnapshotRestoreConfirmAction": "Восстановить",
+  "settingsDataRepairOwner": "Исправить привязку снимка",
+  "settingsDataRepairOwnerHint": "Выберите ID исходного устройства. Его сеансы и рабочие области будут перенесены на это устройство, а приложение перезапустится. Для внешних папок нужен локальный доступ.",
+  "settingsDataNoDetachedOwners": "Все указанные устройства входят в текущее пространство.",
+  "settingsDataSnapshotDeviceMismatchTitle": "Несовпадение идентификатора устройства снимка",
+  "settingsDataSnapshotDeviceMismatchMessage": "У этого снимка нет ID устройства, совпадающего с текущим.\nИсходное устройство снимка: {sourceNodeId}\nТекущее устройство: {currentNodeId}\nПри восстановлении без изменений рабочие пространства исходного устройства могут не открыться. Выберите действие.",
+  "@settingsDataSnapshotDeviceMismatchMessage": {
+    "placeholders": {
+      "sourceNodeId": {
+        "type": "String"
+      },
+      "currentNodeId": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDataSnapshotDeviceMismatchRebind": "Привязать к этому устройству (рекомендуется)",
+  "settingsDataSnapshotDeviceMismatchJoinSpace": "Присоединиться к пространству",
+  "settingsDataSnapshotDeviceMismatchSkip": "Пропустить и восстановить как есть",
+  "settingsDataSnapshotDeviceMismatchRebindDone": "Устройства снимка будут привязаны к этому устройству. Приложение перезапустится.",
   "settingsDataImportOperit1Snapshot": "Импорт из Operit1",
   "settingsDataOperit1SnapshotImported": "Снимок Operit1 импортируется.",
   "settingsDataOperit1SnapshotImportError": "Импорт снимков Operit1 не удался: {error}",
@@ -3120,7 +3144,7 @@
       }
     }
   },
-  "peerPairingProtocolIncompatible": "Протоколы сопряжения несовместимы. Обновляйте оба приложения и снова соединяйтесь.",
+  "peerPairingProtocolIncompatible": "Версии Operit на устройствах несовместимы. Обновите Operit на обоих устройствах и повторите сопряжение.",
   "peerProtocolMismatch": "Устройства используют различные версии протокола синхронизации. Обновляйте их до совместимых версий перед синхронизацией или переключением Core.",
   "peerProtocolIdentityMissing": "Другое устройство не предоставило идентификатор протокола синхронизации. Проверьте его версию и переподключитесь.",
   "peerProtocolVersions": "Локальный протокол: {localVersion} · Удаленный протокол: {remoteVersion}",
