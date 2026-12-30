@@ -109,6 +109,12 @@ test("memory native forms save all fields, preserve drafts on rejection and canc
   await action(ui, "memory-create"); nativeOnly(ui);
   assert.equal(composeNodes(ui.render().tree, node => node.props.key === "memory-source").length, 0);
   await action(ui, "memory-advanced");
+  const expanded = ui.render().tree;
+  assert.equal(composeNodes(expanded, node => node.props.modifier?.__modifierOps.some(op => op.name === "onSizeChanged")).length, 0,
+    "Keyboard animation must not dispatch page measurements to the memory plugin");
+  const panel = keyedNode(expanded, "memory-form-dialog").children[0];
+  assert.equal(panel.props.height, 770, "The expanded form must have its requested height before any page measurement");
+  assert.deepEqual(plain(panel.props.modifier.__modifierOps[0]), { name: "padding", args: [16, 20] });
   for (const [key, value] of [["memory-title", "迁移记忆"], ["memory-content", "第一行\n第二行"], ["memory-content-type", "text/markdown"], ["memory-source", "test"], ["memory-credibility", 0.9], ["memory-importance", 0.6], ["memory-folder", "生活/日常"], ["memory-tags", "标签一,标签二"]]) await action(ui, key, "onValueChange", value);
   await action(ui, "memory-save"); const items = (await plugin.web({ action: "memoryPage", ownerKey: "character:default" })).items; const item = items.find(item => item.title === "迁移记忆"); assert.ok(item);
   assert.equal(item.content, "第一行\n第二行"); assert.equal(item.contentType, "text/markdown"); assert.equal(item.credibility, 0.9); assert.equal(item.importance, 0.6); assert.equal(item.folderPath, "生活/日常"); assert.deepEqual(plain(item.tags.map(tag => tag.name)).sort(), ["标签一", "标签二"]);
@@ -184,9 +190,14 @@ test("memory settings restore saved embedding batch and history window values wh
 test("attachment owner/folder selection uses exact persisted records and emits the existing result", async t => {
   const plugin = await environment(t), ownerKey = "character:default"; await seed(plugin, ownerKey, "根目录"); await seed(plugin, ownerKey, "工作记忆", "工作"); await seed(plugin, ownerKey, "子目录记忆", "工作/子目录");
   const ui = mountRegisteredComposeRoute(plugin, { requestId: "attachment-native", input: { mode: "memory-attachment", ownerKey: null, folderPath: null } }, "memory-attachment"); await ui.load(); nativeOnly(ui);
+  assert.equal(ui.render().tree.type, "Dialog"); assert.equal(composeNodes(ui.render().tree, node => node.type === "Dialog" || node.type === "AlertDialog").length, 1); assert.equal(ui.render().tree.props.closeOnDismissRequest, false);
   await action(ui, "attachment-owner:" + ownerKey); await action(ui, "attachment-folder:工作"); const result = await action(ui, "attachment-confirm"); assert.equal(result.actionResult.type, "toolpkg.presentation.complete"); assert.match(result.actionResult.value.content, /工作记忆/); assert.doesNotMatch(result.actionResult.value.content, /子目录记忆|根目录/);
   const locked = mountRegisteredComposeRoute(plugin, { requestId: "attachment-locked", input: { mode: "memory-attachment", ownerKey, folderPath: "工作" } }, "memory-attachment"); await locked.load(); assert.equal(composeNodes(locked.render().tree, node => node.props.key === "attachment-back").length, 0); nativeOnly(locked);
   assert.throws(() => locked.retarget({ requestId: "other", input: { mode: "memory-attachment", ownerKey: null, folderPath: null } }), /owner changed/);
+  const cancelled = mountRegisteredComposeRoute(plugin, { requestId: "attachment-cancel-test", input: { mode: "memory-attachment", ownerKey: null, folderPath: null } }, "memory-attachment"); await cancelled.load();
+  const cancelResult = await action(cancelled, "attachment-cancel"); assert.deepEqual(plain(cancelResult.actionResult), { type: "toolpkg.presentation.cancel", requestId: "attachment-cancel-test" });
+  const dismissedByHost = mountRegisteredComposeRoute(plugin, { requestId: "attachment-dismiss-test", input: { mode: "memory-attachment", ownerKey: null, folderPath: null } }, "memory-attachment"); await dismissedByHost.load();
+  const dismissResult = await dismissedByHost.dispatch(dismissedByHost.render().tree.props.onDismissRequest); assert.deepEqual(plain(dismissResult.actionResult), { type: "toolpkg.presentation.cancel", requestId: "attachment-dismiss-test" });
 });
 
 

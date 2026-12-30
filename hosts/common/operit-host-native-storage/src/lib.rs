@@ -1191,6 +1191,19 @@ impl RuntimeSqliteHost for NativeRuntimeStorageHost {
         }
         openNativeDatabase(&path)
     }
+
+    /// Copies committed pages in batches on a separate reader, including uncheckpointed WAL pages.
+    fn backupSqliteDatabase(&self, source: &str, destination: &str) -> HostResult<()> {
+        let reader = rusqlite::Connection::open_with_flags(
+            self.resolveFile(source)?, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ).map_err(|error| HostError::new(error.to_string()))?;
+        let destination = self.resolveFile(destination)?;
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        reader.backup(rusqlite::DatabaseName::Main, destination, None)
+            .map_err(|error| HostError::new(error.to_string()))
+    }
 }
 
 fn openNativeDatabase(path: &Path) -> HostResult<Box<dyn RuntimeSqliteConnection>> {
@@ -1257,6 +1270,13 @@ impl RuntimeSqliteConnection for RusqliteRuntimeConnection {
     }
 
     sqlite_access!(connection);
+
+    /// Let the first query pin a WAL snapshot without competing with writers.
+    fn beginReadTransaction(&mut self) -> HostResult<Box<dyn RuntimeSqliteTransaction + '_>> {
+        let transaction = self.connection.transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+            .map_err(|error| HostError::new(error.to_string()))?;
+        Ok(Box::new(RusqliteRuntimeTransaction { transaction }))
+    }
 
     fn beginTransaction(&mut self) -> HostResult<Box<dyn RuntimeSqliteTransaction + '_>> {
         let transaction = self
