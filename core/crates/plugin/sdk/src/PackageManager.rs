@@ -257,17 +257,24 @@ impl PluginPackageManager {
         Some(applyPackageState(package, stateId.as_deref()))
     }
 
-    /// Selects only the executable requested by the caller, borrowing all other scripts.
+    /// Borrows the active tool definitions for discovery without copying scripts or other states.
     #[allow(non_snake_case)]
-    pub fn effectiveTool(&self, packageName: &str, functionName: &str) -> Result<PackageTool, String> {
-        let package = self.availablePackages.get(packageName.trim())
-            .ok_or_else(|| format!("Package not registered: {packageName}"))?;
+    pub fn effectiveTools(&self, packageName: &str) -> Option<(&ToolPackage, Vec<&PackageTool>)> {
+        let package = self.availablePackages.get(packageName.trim())?;
         let stateId = self.packageStateResolver.resolvePackageStateId(package);
         let state = stateId.as_deref().and_then(|id| package.states.iter().find(|state| state.id == id));
         let tools = match state {
-            None => package.tools.iter().collect::<Vec<_>>(),
+            None => package.tools.iter().collect(),
             Some(state) => mergeToolRefsForState(&package.tools, state).into_values().collect(),
         };
+        Some((package, tools))
+    }
+
+    /// Selects only the executable requested by the caller, borrowing all other scripts.
+    #[allow(non_snake_case)]
+    pub fn effectiveTool(&self, packageName: &str, functionName: &str) -> Result<PackageTool, String> {
+        let (package, tools) = self.effectiveTools(packageName)
+            .ok_or_else(|| format!("Package not registered: {packageName}"))?;
         crate::javascript::select_registered_package_tool_ref(&package.name, tools, functionName).cloned()
     }
 
@@ -582,8 +589,11 @@ mod tests {
     impl ToolPkgExecutionEngineFactory for TestExecutionEngineFactory {
         /// Creates one generic test JavaScript engine.
         #[allow(non_snake_case)]
-        fn createExecutionEngine(&self) -> Result<Arc<dyn JsExecutionEngine>, String> {
-            Ok(Arc::new(TestExecutionEngine))
+        fn createExecutionEngine(&self) -> crate::javascript::JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
+            let result = (|| -> Result<Arc<dyn JsExecutionEngine>, String> {
+                Ok(Arc::new(TestExecutionEngine))
+            })();
+            Box::pin(std::future::ready(result))
         }
 
         /// Creates one ToolPkg test JavaScript engine.
@@ -591,8 +601,11 @@ mod tests {
         fn createToolPkgExecutionEngine(
             &self,
             _context: ToolPkgExecutionContext,
-        ) -> Result<Arc<dyn JsExecutionEngine>, String> {
-            Ok(Arc::new(TestExecutionEngine))
+        ) -> crate::javascript::JsExecutionCompletion<Result<Arc<dyn JsExecutionEngine>, String>> {
+            let result = (|| -> Result<Arc<dyn JsExecutionEngine>, String> {
+                Ok(Arc::new(TestExecutionEngine))
+            })();
+            Box::pin(std::future::ready(result))
         }
 
         /// Completes the asynchronous factory contract with this consumer's explicit engine implementation.
@@ -600,8 +613,7 @@ mod tests {
         fn acquireToolPkgExecutionEngine(
             &self, context: ToolPkgExecutionContext,
         ) -> crate::javascript::JsExecutionFuture<Result<Arc<dyn JsExecutionEngine>, String>> {
-            let result = self.createToolPkgExecutionEngine(context);
-            Box::pin(async move { result })
+            self.createToolPkgExecutionEngine(context)
         }
     }
 

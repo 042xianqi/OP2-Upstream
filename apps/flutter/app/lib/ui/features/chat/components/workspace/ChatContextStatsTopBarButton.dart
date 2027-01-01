@@ -69,6 +69,7 @@ class _ChatContextStatsTopBarButtonState
   late DeviceSpaceState _space;
   String? _spaceId;
   List<core_proxy.SpaceSyncObservation> _observedSync = const [];
+  Stream<core_proxy.WorkspaceSyncActivity?>? _fileActivity;
   bool _pollingObservedSync = false;
   int _observationEpoch = 0;
   bool _compacting = false;
@@ -153,8 +154,41 @@ class _ChatContextStatsTopBarButtonState
     super.dispose();
   }
 
+  /// Keep the row in place across short gaps between consecutive files.
+  Stream<core_proxy.WorkspaceSyncActivity?> _watchFileActivity() {
+    final service = widget.viewModel.clients.server.runtimeRemoteLinkService;
+    return Stream<core_proxy.WorkspaceSyncActivity?>.multi((events) {
+      Timer? idle;
+      // A remounted topology panel needs a fresh single-subscription Core watch.
+      final subscription = service.workspaceSyncActivityFlow().listen(
+        (activity) {
+          if (activity == null) {
+            idle ??= Timer(const Duration(milliseconds: 800), () {
+              events.add(null);
+            });
+          } else {
+            idle?.cancel();
+            idle = null;
+            events.add(activity);
+          }
+        },
+        onError: events.addError,
+        onDone: () {
+          idle?.cancel();
+          events.add(null);
+          events.close();
+        },
+      );
+      events.onCancel = () {
+        idle?.cancel();
+        return subscription.cancel();
+      };
+    });
+  }
+
   /// Shares the local progress watch with other Space surfaces.
   void _attachSpace() {
+    _fileActivity = null;
     _space = DeviceSpaceState.of(widget.viewModel.clients);
     _spaceId = _space.snapshot?.space.spaceId;
     _space.addListener(_onSpaceChanged);
@@ -416,10 +450,8 @@ class _ChatContextStatsTopBarButtonState
   Future<void> _switchExecutionDevice(
     core_proxy.RuntimeDeviceSpaceDevice device,
   ) async {
-    final chatId = widget.currentChatId;
-    if (chatId == null || chatId.trim().isEmpty || _switchingDeviceId != null) {
-      return;
-    }
+    if (!_canSelectDevice(device)) return;
+    final chatId = widget.currentChatId!;
     final epoch = _requestEpoch;
     _routeBannerTimer?.cancel();
     setState(() {
@@ -450,14 +482,12 @@ class _ChatContextStatsTopBarButtonState
         setState(() => _recentSwitchedDeviceName = null);
       });
       _bindContext();
-    } catch (error) {
+    } catch (_) {
       if (!mounted || epoch != _requestEpoch) return;
-      setState(
-        () => _switchError = context.l10n
-            .uiChatContextStatsTopBarButtonSwitchExecutionDevice(
-              (error).toString(),
-            ),
-      );
+      setState(() {
+        _switchError = context.l10n
+            .uiChatContextStatsTopBarButtonSwitchExecutionDevice;
+      });
     } finally {
       if (mounted && epoch == _requestEpoch) {
         setState(() => _switchingDeviceId = null);
@@ -472,7 +502,9 @@ class _ChatContextStatsTopBarButtonState
   bool _canSelectDevice(core_proxy.RuntimeDeviceSpaceDevice device) {
     final chatId = widget.currentChatId;
     if (chatId == null || chatId.trim().isEmpty) return false;
-    if (_switchingDeviceId != null) return false;
+    if (_switchingDeviceId != null || isChatExecutionActive(_processingState)) {
+      return false;
+    }
     if (device.deviceId == _ownerDeviceId) return false;
     if (!device.online) return false;
     return device.deviceId == _topology?.currentDeviceId ||
@@ -508,6 +540,7 @@ class _ChatContextStatsTopBarButtonState
     _menuEntry = null;
     setState(() {
       _isOpen = false;
+      _fileActivity = null;
       _clearObservations();
     });
   }
@@ -537,6 +570,7 @@ class _ChatContextStatsTopBarButtonState
         widget.currentChatId?.trim().isNotEmpty == true &&
         (_summary?.currentWindowSize ?? 0) > 0 &&
         _processingState.tag != 'Summarizing';
+    final hasSync = _space.syncProgress.isNotEmpty || _observedSync.isNotEmpty;
     return OperitModalOverlay(
       onDismiss: _closeMenu,
       children: <Widget>[
@@ -556,10 +590,13 @@ class _ChatContextStatsTopBarButtonState
             ),
             clipBehavior: Clip.antiAlias,
             child: SizedBox(
-              width: math.min(276.0, mediaQuery.size.width - 24),
+              width: math.min(hasSync ? 312.0 : 276.0, mediaQuery.size.width - 24),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: math.min(480.0, mediaQuery.size.height - 24),
+                  maxHeight: math.min(
+                    hasSync ? 660.0 : 480.0,
+                    mediaQuery.size.height - 24,
+                  ),
                 ),
                 child: SingleChildScrollView(
                   primary: false,
@@ -592,6 +629,7 @@ class _ChatContextStatsTopBarButtonState
                         switchingDeviceId: _switchingDeviceId,
                         switchError: _switchError,
                         ownerDeviceId: _ownerDeviceId,
+                        fileActivity: _fileActivity ??= _watchFileActivity(),
                         localSync: _space.syncProgress.toList(),
                         observedSync: _observedSync,
                         displayMode: _nodeDisplayMode,

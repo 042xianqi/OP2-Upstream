@@ -11,6 +11,12 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+/// Run both independent staging sweeps on the existing storage worker.
+pub(super) fn cleanupStaging(storage: &dyn RuntimeStorageHost) -> operit_host_api::HostResult<()> {
+    operit_vfs::StorageCleanup::cleanupStaging(storage)
+        .and(operit_store::Transaction::sql_snapshot::cleanup_staging(storage))
+}
+
 /// Live scan metadata never includes file names or a guessed percentage.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageScanProgress {
@@ -58,7 +64,8 @@ pub struct StorageItem {
 pub(super) enum StorageAction {
     Inspect,
     Resize(i64),
-    Clear,
+    ClearCache,
+    ClearStaging,
 }
 
 impl StorageAction {
@@ -75,22 +82,16 @@ impl StorageAction {
             let generation = monitor.generation.fetch_add(1, Ordering::Relaxed) + 1;
             monitor.progress.set_value(StorageScanProgress::default());
             let (send, receive) = tokio::sync::oneshot::channel();
-            scheduler
-                .ok_or("Missing storage task scheduler")?
-                .scheduleHostRuntimeBlockingAsyncTask(
-                    "storage-usage",
-                    Box::new(move || {
-                        Box::pin(async move {
-                            let result = self.collect(storage, |progress| {
-                                if monitor.generation.load(Ordering::Relaxed) == generation {
-                                    monitor.progress.set_value(progress);
-                                }
-                            });
-                            let _ = send.send(result);
-                        })
-                    }),
-                )
-                .map_err(|e| e.message)?;
+            let scan: operit_host_api::HostRuntimeAsyncTask = Box::new(move || Box::pin(async move {
+                let result = self.collect(storage, |progress| {
+                    if monitor.generation.load(Ordering::Relaxed) == generation {
+                        monitor.progress.set_value(progress);
+                    }
+                });
+                let _ = send.send(result);
+            }));
+            scheduler.ok_or("Missing storage task scheduler")?
+                .scheduleHostRuntimeBlockingAsyncTask("storage-usage", scan).map_err(|e| e.message)?;
             receive.await.map_err(|e| e.to_string())?
         }
     }
@@ -105,7 +106,8 @@ impl StorageAction {
         match self {
             Self::Inspect => {}
             Self::Resize(limit) => pool.setLimitMiB(limit)?,
-            Self::Clear => pool.clear()?,
+            Self::ClearCache => pool.clear()?,
+            Self::ClearStaging => cleanupStaging(storage.as_ref()).map_err(|e| e.message)?,
         }
         let mut groups = BTreeMap::new();
         let (mut count, mut bytes) = (0i64, 0i64);
@@ -139,9 +141,7 @@ impl StorageAction {
                     path: entry.path,
                     bytes: entry.size,
                 });
-                group
-                    .largest
-                    .sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.path.cmp(&b.path)));
+                group.largest.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.path.cmp(&b.path)));
                 group.largest.truncate(5);
             }
         })?;

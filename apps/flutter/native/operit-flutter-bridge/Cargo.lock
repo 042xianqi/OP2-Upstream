@@ -4123,7 +4123,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "operit-cli"
-version = "2.0.0-preview.81"
+version = "2.0.0-preview.82"
 dependencies = [
  "agent-client-protocol",
  "arboard",
@@ -4309,6 +4309,7 @@ dependencies = [
  "operit-host-native-plugin-sdk-ipc",
  "serde",
  "serde_json",
+ "tokio",
  "uuid",
 ]
 
@@ -4389,6 +4390,7 @@ dependencies = [
  "operit-host-native-common",
  "operit-host-native-plugin-sdk-ipc",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -4410,6 +4412,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sync_wrapper",
  "tokio",
  "tungstenite",
  "uuid",
@@ -4556,6 +4559,7 @@ version = "0.1.0"
 dependencies = [
  "fs2",
  "operit-host-contract",
+ "operit-host-native-scheduler",
  "rusqlite",
  "uuid",
  "windows-sys 0.59.0",
@@ -4570,6 +4574,7 @@ dependencies = [
  "operit-host-api",
  "operit-host-native-scheduler",
  "portable-pty",
+ "tokio",
  "uuid",
 ]
 
@@ -5025,7 +5030,7 @@ dependencies = [
 
 [[package]]
 name = "operit-runtime"
-version = "2.0.0-preview.81"
+version = "2.0.0-preview.82"
 dependencies = [
  "aes 0.8.4",
  "arc-swap",
@@ -5083,6 +5088,7 @@ dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
+ "futures-util",
  "getrandom 0.2.17",
  "ignore",
  "jieba-rs",

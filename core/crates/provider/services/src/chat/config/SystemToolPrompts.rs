@@ -795,7 +795,7 @@ fn basic_tools_en() -> SystemToolPromptCategory {
         vec![
             tool(
                 "package_wait",
-                "Collect new output and results from an existing execution. Before waiting, complete any useful work that can proceed without the pending result. Call package_wait only when no such work remains and further progress requires that result. To collect several results concurrently, specify a distinct execution_id for each wait in the same response. Omitting the ID collects one pending result. current_time records when the receipt was returned.",
+                "Collect new output and results from an existing execution. When a call returns running, use package_wait with the returned execution_id. Do not repeat the original operation. Reuse the same ID for subsequent waits. Before waiting, complete any useful work that can proceed without the pending result. Call package_wait only when no such work remains and further progress requires that result. To collect several results concurrently, specify a distinct execution_id for each wait in the same response. Omitting the ID collects one pending result. current_time records when the receipt was returned.",
                 vec![
                     param("execution_id", "string", "Execution ID returned by a package call", false, None),
                     param("timeout_ms", "integer", &format!("Maximum wait in milliseconds (0 to {PACKAGE_WAIT_MAX_MS}, defaults to {PACKAGE_WAIT_MS}). Use 0 to read immediately, a small positive value for a brief check, or a longer budget when the next step requires completion. Returns early on completion."), false, Some(&default_wait_ms)),
@@ -819,7 +819,7 @@ fn basic_tools_en() -> SystemToolPromptCategory {
             ),
             tool(
                 "switch_core",
-                "Emit a target-device marker for another currently reachable device. The runtime prepares this chat's synced files on the target before moving execution after the turn; unavailable files abort the switch and preserve the current owner. External mounts remain on their source device. Fails when the target is not a reachable device-space member. Accepts a device name, a user name, a unique ID prefix, or the exact ID from list_core_nodes.",
+                "Emit a target-device marker for another currently reachable device. After the turn, execution moves once the target has the full conversation context. Workspace files sync in the background and may still be downloading. External mounts remain on their source device. Fails when the target is not a reachable device-space member. Accepts a device name, a user name, a unique ID prefix, or the exact ID from list_core_nodes.",
                 vec![param(
                     "node_id",
                     "string",
@@ -839,7 +839,7 @@ fn basic_tools_cn() -> SystemToolPromptCategory {
         vec![
             tool(
                 "package_wait",
-                "领取已有执行的新增输出和结果。等待前先完成所有不依赖该结果、能推进当前任务的工作。只有这些工作都已做完，且继续推进必须用到该结果时，才调用 package_wait。需要同轮并发领取多个结果时，为每次等待指定不同的 execution_id。省略 ID 时领取一份待领取结果。current_time 记录回执返回时间。",
+                "领取已有执行的新增输出和结果。收到 running 后，用返回的 execution_id 调用 package_wait，不要重复发起原操作。若仍在运行，后续等待沿用同一 ID。等待前先完成所有不依赖该结果、能推进当前任务的工作。只有这些工作都已做完，且继续推进必须用到该结果时，才调用 package_wait。需要同轮并发领取多个结果时，为每次等待指定不同的 execution_id。省略 ID 时领取一份待领取结果。current_time 记录回执返回时间。",
                 vec![
                     param("execution_id", "string", "包调用返回的执行 ID", false, None),
                     param("timeout_ms", "integer", &format!("等待上限为 0 至 {PACKAGE_WAIT_MAX_MS} 毫秒，省略时为 {PACKAGE_WAIT_MS}。0 表示立即读取，较小的正值用于短暂查看，下一步必须等到任务结束时可给更长预算。任务完成会提前返回。"), false, Some(&default_wait_ms)),
@@ -857,7 +857,7 @@ fn basic_tools_cn() -> SystemToolPromptCategory {
             ),
             tool(
                 "switch_core",
-                "为当前设备空间内另一台当前可达的设备输出目标标记；本轮结束后，运行时先为目标设备下载当前聊天的同步文件，确认落盘后再切换执行；文件不可用则中止切换，保留原设备。外部挂载仍在来源设备。目标不是可达的空间成员时会返回失败。接受设备名、用户名、唯一 ID 前缀或 list_core_nodes 返回的完整 ID。",
+                "为当前设备空间内另一台当前可达的设备输出目标标记；本轮结束后，运行时确认目标设备的当前对话上下文完整后切换执行。工作区文件在后台同步，切换后可能仍在下载。外部挂载仍在来源设备。目标不是可达的空间成员时会返回失败。接受设备名、用户名、唯一 ID 前缀或 list_core_nodes 返回的完整 ID。",
                 vec![param("node_id", "string", "目标设备：list_core_nodes 返回的设备名或完整 ID，或唯一 ID 前缀", true, None)],
             ),
         ],

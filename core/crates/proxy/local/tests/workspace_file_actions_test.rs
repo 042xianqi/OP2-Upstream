@@ -59,7 +59,7 @@ impl DeviceToolRuntime for RemoteFiles {
                 "list_files" => tools.listFiles(&tool).await,
                 "file_exists" => tools.fileExists(&tool).await,
                 "file_info" => tools.fileInfo(&tool).await,
-                "read_file_binary" => tools.readFileBinary(&tool).await,
+                "read_file_binary" => tools.dispatchBinaryRead(&tool).await,
                 "write_file_binary" => tools.writeFileBinary(&tool).await,
                 "copy_file" => tools.copyFile(&tool).await,
                 "move_file" => tools.moveFile(&tool).await,
@@ -100,6 +100,8 @@ fn workspace_file_actions_use_the_generated_bridge_and_preserve_existing_data() 
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "workspace_file_actions_worker", "--ignored", "--nocapture"])
+        // The debug proxy and application share the LocalSet stack, as in workspace_binding_test.
+        .env("RUST_MIN_STACK", (32 * 1024 * 1024).to_string())
         .env("OPERIT_WORKSPACE_FILE_ACTIONS_ROOT", &root).output().unwrap();
     assert!(output.status.success(), "workspace worker failed:\n{}\n{}",
         String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
@@ -113,7 +115,12 @@ fn workspace_file_actions_use_the_generated_bridge_and_preserve_existing_data() 
 #[ignore = "Executed by the parent with an isolated storage directory"]
 async fn workspace_file_actions_worker() {
     let root = std::path::PathBuf::from(std::env::var_os("OPERIT_WORKSPACE_FILE_ACTIONS_ROOT").unwrap());
-    tokio::task::LocalSet::new().run_until(async {
+    tokio::task::LocalSet::new().run_until(workspace_file_actions(root)).await;
+}
+
+/// Allocates the scenario separately so its construction frame ends before LocalSet polls it.
+fn workspace_file_actions(root: std::path::PathBuf) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>> {
+    Box::pin(async move {
         let runtime_root = root.join("runtime");
         let workspace_root = root.join("workspaces");
         let project = workspace_root.join("project");
@@ -123,6 +130,8 @@ async fn workspace_file_actions_worker() {
         std::fs::write(project.join("report.txt"), "original").unwrap();
         std::fs::write(project.join("existing.txt"), "keep me").unwrap();
         let storage = Arc::new(NativeRuntimeStorageHost::new(runtime_root.clone(), workspace_root));
+        let local_node = operit_store::CoreNodeIdentityStore::CoreNodeIdentityStore::new(storage.clone())
+            .initialize().await.unwrap().nodeId;
         let context = HostManager {
             clipboardHost: Some(Arc::new(TestClipboard(project.join("report.txt")))),
             httpHost: Some(Arc::new(NativeHttpHost::new())),
@@ -146,10 +155,9 @@ async fn workspace_file_actions_worker() {
         assert_eq!(file_events.value().revision, 2);
         assert!(file_events.value().error.is_none());
         drop(file_events);
-        let application = OperitApplication::newWithContext(context.clone());
+        let application = OperitApplication::newWithContext(context.clone()).await;
         let handler = application.aiToolHandler();
         let proxy = LocalCoreProxy::new(application);
-        let local_node = operit_store::CoreNodeIdentityStore::CoreNodeIdentityStore::new(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost()).identity().unwrap().nodeId;
         let routes = Arc::new(RouteState(Mutex::new(RuntimeCoreNodeRouteState {
             currentNodeId: local_node.clone(), nodes: vec![device(&local_node), device("core-remote"), device("core-chat")],
         })));
@@ -161,8 +169,8 @@ async fn workspace_file_actions_worker() {
             let mut holder = holder.lock().await;
             let core = holder.coreForTarget(chat_target).unwrap();
             let manager = &core.chatHistoryDelegate.chatHistoryManager;
-            let draft = manager.newChatDraft("File actions".into(), Default::default(), None, None).unwrap();
-            let chat = manager.commitChatDraft(draft, None).unwrap();
+            let draft = manager.newChatDraft("File actions".into(), Default::default(), None, None).await.unwrap();
+            let chat = manager.commitChatDraft(draft, None).await.unwrap();
             core.chatHistoryDelegate.currentChatIdFlow.set_value(Some(chat.id.clone()));
             chat.id
         };
@@ -186,7 +194,7 @@ async fn workspace_file_actions_worker() {
         // Workspace management must persist discovery before removing an entire directory.
         let removed_file = "workspaces/unbound-sync/nested/report.txt";
         storage.writeBytes(removed_file, b"delete with workspace").unwrap();
-        target_sync.inventory().await.scan().unwrap();
+        target_sync.inventory().await.scan().await.unwrap();
         let removed_count: i32 = fromCoreValue(CoreLinkSharedClient::call(&proxy,
             CoreCallRequest::new("delete-unbound", service, "deleteUnboundWorkspaces",
                 toCoreValue(json!({"workspaceNames": ["unbound-sync"]})).unwrap()))
@@ -196,41 +204,41 @@ async fn workspace_file_actions_worker() {
         let dirty: Vec<String> = serde_json::from_slice(&storage.readBytes(
             &format!("{sync_root}/workspace_dirty.json")).unwrap()).unwrap();
         assert!(dirty.iter().any(|scope| scope == "workspaces/unbound-sync"));
-        target_sync.inventory().await.scan().unwrap();
+        target_sync.inventory().await.scan().await.unwrap();
         let tombstones = operit_store::SyncOperationStore::SyncOperationStore::new(storage.clone(), sync_root)
             .operationsSince(&operit_store::SyncOperationStore::SyncClock::empty(),
-                &[operit_store::RuntimeFileSyncStore::RUNTIME_FILE_SYNC_DOMAIN.into()], 1000).unwrap();
+                &[operit_store::RuntimeFileSyncStore::RUNTIME_FILE_SYNC_DOMAIN.into()], 1000).await.unwrap();
         assert!(tombstones.iter().any(|operation| operation.entityId == removed_file && operation.operation == "delete"));
         let attachment = format!("runtime/data/chat_attachments/{chat_id}/received.txt");
         source_storage.writeBytes(&attachment, b"synced attachment").unwrap();
-        source_sync.inventory().await.scan().unwrap();
+        source_sync.inventory().await.scan().await.unwrap();
         let operations = operit_store::SyncOperationStore::SyncOperationStore::new(source_storage.clone(), sync_root)
             .operationsSince(&operit_store::SyncOperationStore::SyncClock::empty(),
-                &[operit_store::RuntimeFileSyncStore::RUNTIME_FILE_SYNC_DOMAIN.into()], 100).unwrap();
+                &[operit_store::RuntimeFileSyncStore::RUNTIME_FILE_SYNC_DOMAIN.into()], 100).await.unwrap();
         for operation in operations {
-            target_sync.inventory().await.applyOperation(&operation, false).unwrap();
+            target_sync.inventory().await.applyOperation(&operation, false).await.unwrap();
         }
         let estimate: operit_store::WorkspaceFileSyncStore::WorkspaceDownloadSummary = fromCoreValue(
             CoreLinkSharedClient::call(&proxy, CoreCallRequest::new("estimate-download", service,
                 "chatDownloadSummary", toCoreValue(json!({"chatId": chat_id})).unwrap())).await.result.unwrap()).unwrap();
         assert!(estimate.requiresActivation);
         assert_eq!(estimate.downloadBytes, 17);
-        assert!(target_sync.deferredBlobs().unwrap().is_empty());
+        assert!(target_sync.deferredBlobs().await.unwrap().is_empty());
         let prepared: operit_store::WorkspaceFileSyncStore::WorkspaceDownloadSummary = fromCoreValue(
             CoreLinkSharedClient::call(&proxy, CoreCallRequest::new("prepare-download", service,
                 "prepareChatFileDownload", toCoreValue(json!({"chatId": chat_id})).unwrap())).await.result.unwrap()).unwrap();
         assert!(!prepared.requiresActivation);
         assert_eq!(prepared.downloadBytes, 17);
         assert!(target_sync.subscribedRoots().unwrap().contains(&format!("runtime/data/chat_attachments/{chat_id}")));
-        let references = target_sync.deferredBlobs().unwrap();
+        let references = target_sync.deferredBlobs().await.unwrap();
         assert_eq!(references.len(), 1);
         for reference in references {
             let bytes = operit_store::RuntimeFileSyncStore::RuntimeFileSyncStore::new(source_storage.clone(), sync_root)
-                .readBlob(&reference).unwrap();
+                .readBlob(&reference).await.unwrap();
             operit_store::RuntimeFileSyncStore::RuntimeFileSyncStore::new(storage.clone(), sync_root)
-                .writeBlob(&reference, &bytes).unwrap();
+                .writeBlob(&reference, bytes.clone()).await.unwrap();
         }
-        target_sync.inventory().await.scan().unwrap();
+        target_sync.inventory().await.scan().await.unwrap();
         assert_eq!(storage.readBytes(&attachment).unwrap(), b"synced attachment");
 
         // Unbound chat output files use the same operations and cannot escape their base.
@@ -252,8 +260,8 @@ async fn workspace_file_actions_worker() {
                 operit_model::Workspace::WorkspaceFolder {
                     name: "project".into(), path: "/operitapp/workspaces/project".into(),
                 },
-            ]).unwrap();
-            manager.updateChatWorkspaceId(chat_id.clone(), Some(workspace.id)).unwrap();
+            ]).await.unwrap();
+            manager.updateChatWorkspaceId(chat_id.clone(), Some(workspace.id)).await.unwrap();
             "project".to_string()
         };
         let path = |child: &str| format!("{folder_name}/{child}");
@@ -348,8 +356,8 @@ async fn workspace_file_actions_worker() {
             .await.result.unwrap();
         let remote_name = mount_path.rsplit('/').next().unwrap();
         let remote_path = |child: &str| format!("{remote_name}/{child}");
-        let bindings = operit_store::CoreNodeBindingStore::CoreNodeBindingStore::new(operit_store::RuntimeStorageHost::defaultRuntimeStorageHost()).unwrap();
-        bindings.compareAndSet(&chat_id, &local_node, "core-chat").unwrap();
+        let bindings = operit_store::CoreNodeBindingStore::CoreNodeBindingStore::new(storage.clone()).await.unwrap();
+        bindings.compareAndSet(&chat_id, &local_node, "core-chat").await.unwrap();
 
         let entries: Vec<WorkspaceFileEntry> = fromCoreValue(CoreLinkSharedClient::call(&proxy,
             CoreCallRequest::new("remote-list", service, "listWorkspaceFiles",
@@ -483,6 +491,10 @@ async fn workspace_file_actions_worker() {
         assert!(categories.iter().any(|group| group["kind"] == "workspaces"));
         assert_eq!(report!("setFileCacheLimit", json!({"limitMiB": 1}))["limitMiB"], 1);
         assert!(saved.exists(), "resizing must preserve current downloads");
+        let orphan = "runtime/.record.3d75c4a5-2e81-4d0a-8f85-11ee23df1e79.partial";
+        storage.writeSyncedFile(orphan, b"partial", Some(1_000_000)).unwrap();
+        assert_eq!(report!("clearExpiredStaging", json!({}))["limitMiB"], 1);
+        assert!(!storage.exists(orphan).unwrap() && saved.exists());
         assert_eq!(report!("clearFileCache", json!({}))["limitMiB"], 1);
         assert!(!saved.exists());
         assert_eq!(std::fs::read(remote_project.join("release.apk")).unwrap(), sample);
@@ -560,8 +572,34 @@ async fn workspace_file_actions_worker() {
         // Access hints must stop at the selecting peer, including on remote reads.
         assert!(requests.lock().unwrap().last().unwrap().parameters.keys().all(|key|
             !operit_tools::files::RemoteFileGateway::FILE_ACCESS_HINTS.contains(&key.as_str())));
+        // The reader has no copy of the peer's pool. Only the thumbnail should cross the link.
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAANSURBVBhXY2Bg+P8fAAMCAf/Jsq3uAAAAAElFTkSuQmCC").unwrap();
+        std::fs::write(remote_project.join("frame.png"), &png).unwrap();
+        macro_rules! preview {
+            ($image:expr, $node:expr, $full:expr) => {{
+                Box::pin(CoreLinkSharedClient::call(&proxy, CoreCallRequest::new("preview", service, "readMessageImage",
+                    toCoreValue(json!({"imageId": $image, "path": "frame.png", "directory": mount_path,
+                        "sourceNode": $node, "liveChatId": null, "messageTimestamp": 42, "fullResolution": $full})).unwrap()))).await.result
+            }};
+        }
+        let thumbnail: operit_link::CoreBuffer = fromCoreValue(preview!("peer-image", "core-remote", false).unwrap()).unwrap();
+        assert!(thumbnail.0.starts_with(&[0xff, 0xd8]), "expected an opaque PNG to be encoded as a JPEG preview");
+        let inline: operit_link::CoreBuffer = fromCoreValue(preview!(None::<String>, "core-remote", false).unwrap()).unwrap();
+        assert_eq!(inline.0, thumbnail.0);
+        assert_eq!(requests.lock().unwrap().last().unwrap().parameters["image_thumbnail"], "true");
+        let original: operit_link::CoreBuffer = fromCoreValue(preview!(None::<String>, "core-remote", true).unwrap()).unwrap();
+        assert_eq!(original.0.as_ref(), png);
         let calls_before = requests.lock().unwrap().len();
         routes.0.lock().unwrap().nodes.iter_mut().find(|node| node.nodeId == "core-remote").unwrap().reachable = false;
+        for id in [None, Some("peer-image")] {
+            let cached: operit_link::CoreBuffer = fromCoreValue(preview!(id, "core-remote", false).unwrap()).unwrap();
+            assert_eq!(cached.0, thumbnail.0);
+        }
+        assert!(preview!("different-read", "core-remote", false).is_err());
+        assert!(preview!("peer-image", &local_node, false).is_err());
+        report!("clearFileCache", json!({}));
+        assert!(preview!("peer-image", "core-remote", false).is_err());
         assert!(read_range!(&media, 0, 1).is_err());
         assert!(file_action!("downloadWorkspaceFile", &media).is_err());
         let bytes: operit_link::CoreBuffer = fromCoreValue(read_bytes!(&received_remote, None::<String>, true, true).unwrap()).unwrap();
@@ -574,5 +612,5 @@ async fn workspace_file_actions_worker() {
         assert!(error.message.contains("unreachable"));
         assert_eq!(requests.lock().unwrap().len(), calls_before);
         assert_eq!(std::fs::read_to_string(project.join("report.txt")).unwrap(), "original");
-    }).await;
+    })
 }

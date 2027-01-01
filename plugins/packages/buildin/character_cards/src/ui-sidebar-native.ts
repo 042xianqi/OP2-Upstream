@@ -1,6 +1,6 @@
 import { InputError, uiFeedback } from "./ui-feedback";
 import type { ComposeDslContext, ComposeLazyItems, ComposeNode } from "../../../../types/v201/compose-dsl";
-import { reconcileSidebarCatalog, parseCurrentSidebar, preparedSidebar, sidebarCatalogKey, type CurrentSidebar, type SidebarCatalog, type ConversationSidebarGroup, type ConversationSidebarScope } from "./ui-sidebar";
+import { reconcileSidebarCatalog, parseCurrentSidebar, preparedSidebar, sidebarCatalogKey, type CurrentSidebar, type SidebarCatalog, type SidebarSnapshot, type ConversationSidebarGroup, type ConversationSidebarScope } from "./ui-sidebar";
 import { callMainDomain, encodeSelection } from "./ui-contributions";
 import { parseChatSelection } from "./chat-bindings";
 import { createChatInput } from "./chat-lifecycle";
@@ -34,7 +34,7 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
     [parsed.input, parsed.chatSidebar.chats]), colors = ctx.MaterialTheme.colorScheme;
   const [state, setState] = ctx.useState<SidebarState>("native-sidebar-state", {
     data: prepared?.data ?? null, defaultAvatar: prepared?.defaultAvatar ?? null, context: prepared?.context ?? "", loading: prepared === null, busy: false, error: "", query: "", search: false,
-    collapsed: [], expandedGroups: [], previewExtras: {}, dialog: null,
+    collapsed: prepared === null ? [] : prepared.data.collapsed, expandedGroups: [], previewExtras: {}, dialog: null,
   });
   const latest = ctx.useRef("native-sidebar-state-ref", state); latest.current = state;
   const pending = ctx.useRef<{ key: string; promise: Promise<void> } | null>("native-sidebar-pending", null);
@@ -53,6 +53,7 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
   /** Loads the exact native context and discards superseded responses, never publishing a guessed empty catalog. */
   async function refresh(): Promise<void> {
     const request = current.current, key = catalogKey(request);
+    const initialFolds = latest.current.collapsed;
     const active = pending.current;
     if (active?.key === key && typeof active.promise?.then === "function") return active.promise;
     const promise = load();
@@ -62,10 +63,12 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
     update({ loading: latest.current.data === null || latest.current.data.view !== request.input.view, error: "" });
     try {
       const data = await traceCharacterLoad(3, "ipc.sidebar.catalog",
-        () => ToolPkg.ipc.call<CurrentSidebar, SidebarCatalog>("character-sidebar.catalog", request, { targetRuntime: "main" }));
+        () => ToolPkg.ipc.call<CurrentSidebar, SidebarSnapshot>("character-sidebar.catalog", request, { targetRuntime: "main" }));
       if (catalogKey(current.current) === key) {
         if (data.view !== request.input.view) throw new Error("The sidebar catalog belongs to another view");
-        update({ data, context: key, loading: false });
+        // A tap during preloading takes precedence over an older snapshot.
+        update({ data, context: key, loading: false,
+          ...(latest.current.collapsed === initialFolds ? { collapsed: data.collapsed } : {}) });
         if ((data.view === "characters" ? data.sections : data.scopes).some(section => section.kind === "card" && section.avatarUri === null) && latest.current.defaultAvatar === null) {
           const resource = avatarResource.current ?? ToolPkg.readResource("character_default_avatar", "operit-avatar.png");
           avatarResource.current = resource;
@@ -116,12 +119,18 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
     if (group === undefined) throw new Error("The native folder no longer exists");
     return group;
   }
+  type ChatSource = { sourceChatId: string | null } | { selection: string | null };
+
   /** Creates through the native lifecycle and persists native folder membership before activation. */
-  async function createChat(selection: string, groupId: string | null): Promise<{ type: string; chatId: string } | null> {
+  async function createChat(source: ChatSource, groupId: string | null): Promise<{ type: string; chatId: string } | null> {
     assertCurrent(); if (latest.current.busy) return null;
     update({ busy: true, error: "" });
     try {
-      const created = await Tools.Chat.createNew({ setAsCurrentChat: false, input: selection === "" ? null : createChatInput(selection) });
+      const created = await Tools.Chat.createNew({
+        setAsCurrentChat: false,
+        sourceChatId: "sourceChatId" in source ? source.sourceChatId : null,
+        input: "selection" in source && source.selection !== null ? createChatInput(source.selection) : null,
+      });
       await Tools.Chat.updateGroup([created.chatId], groupId === null ? null : readGroup(groupId).name);
       return { type: "toolpkg.chat.activate", chatId: created.chatId };
     } catch (failure) { update({ error: uiFeedback(failure) }); return null; }
@@ -276,7 +285,7 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
           {label:pinned ? (text("unpin")) : (text("pin")),icon:pinned ? "PushPinOutlined" : "PushPinRounded"},
           {label: text("delete"),icon:"DeleteOutlineRounded",danger:true,dividerBefore:true}],
         onSelected: async (index: number) => {
-          if (index === 0) return createChat(scope.ownerSelection ?? "", null);
+          if (index === 0) return createChat({ selection: scope.ownerSelection }, null);
           if (index === 1) dialog("renameUngrouped", id, text("ungrouped"));
           if (index === 2) await run(async () => {
             for (const chat of scope.ungrouped) await Tools.Chat.updatePinned(chat.id, !pinned);
@@ -299,7 +308,7 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
       onSelected: async (index: number) => {
         if (index === 0) {
           const owner = scopeFor(id).ownerSelection;
-          return createChat(owner ?? "", id);
+          return createChat({ selection: owner }, id);
         } else if (index === 1) dialog("rename", id, group.name);
         else if (index === 2) await run(async () => {
           for (const chat of group.chats) await Tools.Chat.updatePinned(chat.id, !group.pinned); await refresh();
@@ -354,8 +363,16 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
       : latest.current.context === catalogKey(current.current) ? data : reconcileSidebarCatalog(data, current.current);
   }
   const data = ctx.useMemo('native-sidebar-visible-catalog', visibleCatalog, [state.data, state.context, identity]);
-  const toggleSection = (id: string): void => update({ collapsed: state.collapsed.includes(id)
-    ? state.collapsed.filter(key => key !== id) : [...state.collapsed, id] });
+  /** Persists heading clicks independently of preview pages and child chats. */
+  async function toggleSection(id: string): Promise<void> {
+    const collapsed = !latest.current.collapsed.includes(id);
+    try {
+      await ToolPkg.ipc.call("character-sidebar.collapse", { id, collapsed }, { targetRuntime: "main" });
+      const folds = new Set(latest.current.collapsed);
+      if (collapsed) folds.add(id); else folds.delete(id);
+      update({ collapsed: [...folds] });
+    } catch (failure) { update({ error: uiFeedback(failure) }); }
+  }
   const toggleGroup = (id: string): void => update({ expandedGroups: state.expandedGroups.includes(id)
     ? state.expandedGroups.filter(key => key !== id) : [...state.expandedGroups, id] });
   /** Tracks additional visible chats separately for each directory. */
@@ -368,10 +385,7 @@ export function renderSidebarScreen(ctx: ComposeDslContext): ComposeNode {
       containerColor: colors.primaryContainer, contentColor: colors.onPrimaryContainer, shape: { cornerRadius: 17 } },
       ctx.UI.Row({ fillMaxSize: true, verticalAlignment: "center" }, [
       ctx.UI.Row({ key: "sidebar-new-chat", weight: 1, height: 34, verticalAlignment: "center", horizontalArrangement: "center",
-        onClick: async () => {
-          const active = await callMainDomain("activePrompt.get", {});
-          return createChat(encodeSelection(active), null);
-        }, spacing: 6 }, [ctx.UI.Icon({ name: "AddRounded", size: 17, tint: colors.onPrimaryContainer }),
+        onClick: () => createChat({ sourceChatId: current.current.chatSidebar.currentChatId }, null), spacing: 6 }, [ctx.UI.Icon({ name: "AddRounded", size: 17, tint: colors.onPrimaryContainer }),
         ctx.UI.Text({ text: text("newConversation"), fontSize: 13, fontWeight: "600", color: colors.onPrimaryContainer, ...{ letterSpacing: -0.1 } })]),
       ctx.UI.Box({ width: 1, height: 16, background: colors.onPrimaryContainer.copy({ alpha: 0.16 }) }),
       ctx.UI.Row({ key: "sidebar-new-group", width: 38, height: 34, verticalAlignment: "center", horizontalArrangement: "center",

@@ -63,30 +63,51 @@ class UsageStatisticsDetailScreen extends StatefulWidget {
 }
 
 class _UsageStatisticsSnapshot {
-  const _UsageStatisticsSnapshot({
-    required this.records,
+  _UsageStatisticsSnapshot({
+    required this.report,
+    required this.nodeId,
+    required this.includeLocal,
     required this.pricing,
     required this.pricingLoadFailed,
-    required this.quotaState,
-    required this.quotaError,
+    required this.total,
+    required this.range,
     required this.deviceSpace,
   });
 
-  final List<core_proxy.UsageRequestRecord> records;
+  final core_proxy.UsageReport report;
+  final String? nodeId;
+  final bool includeLocal;
+  int get startMs => range?.start.millisecondsSinceEpoch ?? -8640000000000000;
+  int get endMs => range?.end.millisecondsSinceEpoch ?? 8640000000000000;
+  late final viewData = _UsageStatisticsViewData.compute(
+    report: report,
+    pricing: pricing,
+    total: total,
+    now: DateTime.now(),
+  );
   final UsagePricingIndex pricing;
   final bool pricingLoadFailed;
-  final core_proxy.ProviderQuotaCenterState? quotaState;
-  final String? quotaError;
+  final int total;
+  final DateTimeRange? range;
   final core_proxy.RuntimeDeviceSpaceSnapshot? deviceSpace;
 }
+
+typedef _QuotaData = (
+  core_proxy.ProviderQuotaCenterState,
+  List<core_proxy.UsageRequestRecord>,
+);
 
 class _UsageStatisticsDetailScreenState
     extends State<UsageStatisticsDetailScreen> {
   late Future<_UsageStatisticsSnapshot> _future;
+  Future<List<core_proxy.UsageCalendarBucket>>? _calendar;
+  Map<int, Map<DateTime, _DayUsageAccumulator>>? _calendarDays;
+  Future<_QuotaData>? _quota;
   _DashboardSection _activeSection = _DashboardSection.analytics;
   _UsageDateRange _selectedDateRange = _UsageDateRange.lastDay;
   DateTimeRange? _customDateRange;
   String? _selectedNodeId;
+  String? _localDeviceId;
   bool _resetting = false;
   TopBarController? _topBarController;
 
@@ -151,8 +172,43 @@ class _UsageStatisticsDetailScreenState
     ];
   }
 
-  Future<_UsageStatisticsSnapshot> _load() async {
+  /// Only the quota tab needs the complete history for local budgets.
+  Future<_QuotaData> _loadQuota() => (
+    widget.clients.servicesProviderQuotaService.getQuotaCenterState(),
+    widget.clients.repositoryUsageStatisticsStore.getAllRequestRecords(),
+  ).wait;
+
+  /// Fetches indexed detail rows and reuses metadata on range changes.
+  Future<_UsageStatisticsSnapshot> _load([
+    _UsageStatisticsSnapshot? previous,
+  ]) async {
+    final range = _effectiveDateRange(DateTime.now());
     final store = widget.clients.repositoryUsageStatisticsStore;
+    final node = _selectedNodeId;
+    final includeLocal = node != null && node == _localDeviceId;
+    final reportFuture = store.getUsageReport(
+      startMs: range?.start.millisecondsSinceEpoch ?? -8640000000000000,
+      endMs: range?.end.millisecondsSinceEpoch ?? 8640000000000000,
+      nodeId: node,
+      includeLocal: includeLocal,
+      bucketMs: 0,
+      hiddenModels: const [],
+    );
+    if (previous != null) {
+      return _UsageStatisticsSnapshot(
+        report: await reportFuture,
+        nodeId: node,
+        includeLocal: includeLocal,
+        range: range,
+        total: previous.total,
+        pricing: previous.pricing,
+        pricingLoadFailed: previous.pricingLoadFailed,
+        deviceSpace: previous.deviceSpace,
+      );
+    }
+    _calendar = null;
+    _calendarDays = null;
+    _quota = null;
     final pricingFuture = () async {
       try {
         final result = await Future.wait<Object>([
@@ -171,31 +227,22 @@ class _UsageStatisticsDetailScreenState
       }
     }();
 
-    final quotaFuture = () async {
-      try {
-        final state = await widget.clients.servicesProviderQuotaService
-            .getQuotaCenterState();
-        return (state, null);
-      } catch (error) {
-        return (null, '$error');
-      }
-    }();
+    final (report, deviceSpace, (pricing, pricingFailed), total) = await (
+      reportFuture,
+      widget.clients.serverRuntimeRemoteLinkService.deviceSpaceSnapshot(),
+      pricingFuture,
+      store.getRequestRecordCount(),
+    ).wait;
 
-    final spaceFuture = widget.clients.serverRuntimeRemoteLinkService
-        .deviceSpaceSnapshot();
-    final recordsFuture = store.getAllRequestRecords();
-
-    final records = await recordsFuture;
-    final deviceSpace = await spaceFuture;
-    final (pricing, pricingFailed) = await pricingFuture;
-    final (quotaState, quotaError) = await quotaFuture;
-
+    _localDeviceId = deviceSpace?.topology.currentDeviceId;
     return _UsageStatisticsSnapshot(
-      records: records,
+      report: report,
+      nodeId: node,
+      includeLocal: includeLocal,
       pricing: pricing,
       pricingLoadFailed: pricingFailed,
-      quotaState: quotaState,
-      quotaError: quotaError,
+      total: total,
+      range: range,
       deviceSpace: deviceSpace,
     );
   }
@@ -283,7 +330,8 @@ class _UsageStatisticsDetailScreenState
     }
   }
 
-  Future<void> _selectDateRange() async {
+  /// Requests new detail rows for the selected time window.
+  Future<void> _selectDateRange(_UsageStatisticsSnapshot data) async {
     final now = DateTime.now();
     final initialRange =
         _customDateRange ??
@@ -309,16 +357,31 @@ class _UsageStatisticsDetailScreenState
           selection.customRange != null) {
         _customDateRange = selection.customRange;
       }
+      _future = _load(data);
     });
   }
 
+  /// Decodes request details only for the selected log or explicit export.
+  Future<List<core_proxy.UsageRequestRecord>> _details(
+    _UsageStatisticsSnapshot data,
+    String filter,
+  ) => widget.clients.repositoryUsageStatisticsStore.getUsageDetails(
+    startMs: data.startMs,
+    endMs: data.endMs,
+    nodeId: data.nodeId,
+    includeLocal: data.includeLocal,
+    filter: filter,
+  );
+
   /// Exports CSV through the shared save service and copies JSON to the clipboard.
   Future<void> _exportUsageData(
-    List<core_proxy.UsageRequestRecord> records,
-    UsagePricingIndex pricing, {
+    _UsageStatisticsSnapshot data, {
     required bool asCsv,
   }) async {
     final l10n = context.l10n;
+    final records = await _details(data, 'export');
+    if (!mounted) return;
+    final pricing = data.pricing;
     late final String content;
     if (asCsv) {
       final buffer = StringBuffer()
@@ -516,16 +579,8 @@ class _UsageStatisticsDetailScreenState
           for (final d in spaceDevices) d.deviceId: d,
         };
 
-        final now = DateTime.now();
-        final dateRange = _effectiveDateRange(now);
-        final viewData = _UsageStatisticsViewData.compute(
-          records: data.records,
-          pricing: data.pricing,
-          dateRange: dateRange,
-          selectedNodeId: _selectedNodeId,
-          localDeviceId: localDeviceId,
-          now: now,
-        );
+        final dateRange = data.range;
+        final viewData = data.viewData;
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -549,7 +604,7 @@ class _UsageStatisticsDetailScreenState
                       onSectionChanged: (section) =>
                           setState(() => _activeSection = section),
                       dateLabel: _dateRangeLabel(l10n),
-                      onDateRangePressed: _selectDateRange,
+                      onDateRangePressed: () => _selectDateRange(data),
                       sourceLabel: viewData.sourceSummaryLabel(l10n),
                       deviceScopeLabel: _deviceScopeLabel(
                         l10n,
@@ -558,16 +613,17 @@ class _UsageStatisticsDetailScreenState
                       ),
                       spaceDevices: spaceDevices,
                       localDeviceId: localDeviceId,
-                      onDeviceScopeSelected: (nodeId) =>
-                          setState(() => _selectedNodeId = nodeId),
+                      onDeviceScopeSelected: (nodeId) => setState(() {
+                        _calendarDays = null;
+                        _selectedNodeId = nodeId;
+                        _future = _load(data);
+                      }),
                       exportEnabled:
                           _activeSection == _DashboardSection.analytics &&
-                          viewData.filteredRecords.isNotEmpty,
-                      onExportSelected: (csv) => _exportUsageData(
-                        viewData.filteredRecords,
-                        data.pricing,
-                        asCsv: csv,
-                      ),
+                          snapshot.connectionState == ConnectionState.done &&
+                          viewData.requestCount > 0,
+                      onExportSelected: (csv) =>
+                          _exportUsageData(data, asCsv: csv),
                     ),
                     const SizedBox(height: _dashboardSectionSpacing),
                     AnimatedSwitcher(
@@ -591,12 +647,24 @@ class _UsageStatisticsDetailScreenState
                             )
                           : KeyedSubtree(
                               key: const ValueKey('usage-section-quotas'),
-                              child: _buildQuotaCenterBody(
-                                context,
-                                l10n,
-                                data,
-                                spaceDevices,
-                                localDeviceId,
+                              child: FutureBuilder<_QuotaData>(
+                                future: _quota ??= _loadQuota(),
+                                builder: (context, quota) {
+                                  if (quota.connectionState !=
+                                      ConnectionState.done) {
+                                    return const Center(
+                                      child: M3LoadingIndicator(),
+                                    );
+                                  }
+                                  return _buildQuotaCenterBody(
+                                    context,
+                                    l10n,
+                                    data,
+                                    spaceDevices,
+                                    localDeviceId,
+                                    quota,
+                                  );
+                                },
                               ),
                             ),
                     ),
@@ -621,7 +689,7 @@ class _UsageStatisticsDetailScreenState
     required bool wide,
     required double availableWidth,
   }) {
-    if (snapshot.records.isEmpty) {
+    if (snapshot.total == 0) {
       return <Widget>[
         _UsageStatisticsEmptyState(
           icon: Icons.query_stats_outlined,
@@ -807,7 +875,7 @@ class _UsageStatisticsDetailScreenState
         ),
         const SizedBox(height: _dashboardSectionSpacing),
       ],
-      if (viewData.filteredRecords.isEmpty)
+      if (viewData.requestCount == 0)
         _UsageStatisticsEmptyState(
           icon: Icons.filter_alt_off_outlined,
           title: l10n.settingsDataDetailedStatsNoDataInRange,
@@ -815,13 +883,29 @@ class _UsageStatisticsDetailScreenState
       BentoStaggeredEntrance(
         key: const ValueKey('usage-heatmap-section'),
         delay: const Duration(milliseconds: 165),
-        child: _UsageHeatmapCard(
-          years: viewData.heatmapYears,
-          today: viewData.today,
-          availableWidth: availableWidth,
+        child: FutureBuilder<List<core_proxy.UsageCalendarBucket>>(
+          future: _calendar ??= widget.clients.repositoryUsageStatisticsStore
+              .getUsageCalendarBuckets(),
+          builder: (context, calendar) {
+            if (calendar.hasError) return Text('${calendar.error}');
+            if (!calendar.hasData) {
+              return const Center(child: M3LoadingIndicator());
+            }
+            return _UsageHeatmapCard(
+              years: _calendarDays ??= _calendarYears(
+                calendar.data!,
+                snapshot.pricing,
+                viewData.today,
+                _selectedNodeId,
+                snapshot.deviceSpace?.topology.currentDeviceId,
+              ),
+              today: viewData.today,
+              availableWidth: availableWidth,
+            );
+          },
         ),
       ),
-      if (viewData.filteredRecords.isNotEmpty) ...<Widget>[
+      if (viewData.requestCount > 0) ...<Widget>[
         const SizedBox(height: _dashboardSectionSpacing),
         BentoStaggeredEntrance(
           delay: const Duration(milliseconds: 200),
@@ -831,7 +915,17 @@ class _UsageStatisticsDetailScreenState
         BentoStaggeredEntrance(
           delay: const Duration(milliseconds: 230),
           child: UsageTimeline(
-            records: viewData.timelineRecords,
+            overview: snapshot.report,
+            pricing: snapshot.pricing,
+            loadWindow: (start, end, interval, hidden) =>
+                widget.clients.repositoryUsageStatisticsStore.getUsageReport(
+                  startMs: start,
+                  endMs: end - 1,
+                  nodeId: snapshot.nodeId,
+                  includeLocal: snapshot.includeLocal,
+                  bucketMs: interval,
+                  hiddenModels: hidden,
+                ),
             dateRange: dateRange,
             pricingLoadFailed: snapshot.pricingLoadFailed,
           ),
@@ -840,7 +934,8 @@ class _UsageStatisticsDetailScreenState
         BentoStaggeredEntrance(
           delay: const Duration(milliseconds: 260),
           child: UsageAttributionSection(
-            records: viewData.filteredRecords,
+            report: snapshot.report,
+            loadLogs: (filter) => _details(snapshot, filter.name),
             pricing: snapshot.pricing,
             devicesById: devicesById,
             selectedCurrency: viewData.primaryCurrency,
@@ -856,8 +951,9 @@ class _UsageStatisticsDetailScreenState
     _UsageStatisticsSnapshot snapshot,
     List<core_proxy.RuntimeDeviceSpaceDevice> spaceDevices,
     String? localDeviceId,
+    AsyncSnapshot<_QuotaData> quota,
   ) {
-    if (snapshot.quotaError != null || snapshot.quotaState == null) {
+    if (quota.hasError) {
       return Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
@@ -868,7 +964,7 @@ class _UsageStatisticsDetailScreenState
         ),
         child: Column(
           children: <Widget>[
-            Text(snapshot.quotaError ?? l10n.settingsQuotaStatusError),
+            Text('${quota.error}'),
             const SizedBox(height: 10),
             FilledButton.icon(
               onPressed: _reload,
@@ -882,8 +978,8 @@ class _UsageStatisticsDetailScreenState
 
     return UsageQuotaCenterSection(
       clients: widget.clients,
-      quotaState: snapshot.quotaState!,
-      records: snapshot.records,
+      quotaState: quota.requireData.$1,
+      records: quota.requireData.$2,
       pricing: snapshot.pricing,
       spaceDevices: spaceDevices,
       localDeviceId: localDeviceId,
@@ -910,9 +1006,6 @@ class _ModelUsageSummary {
 
 class _UsageStatisticsViewData {
   const _UsageStatisticsViewData({
-    required this.filteredRecords,
-    required this.timelineRecords,
-    required this.heatmapYears,
     required this.topModels,
     required this.today,
     required this.requestCount,
@@ -936,9 +1029,6 @@ class _UsageStatisticsViewData {
     required this.allRecordCount,
   });
 
-  final List<core_proxy.UsageRequestRecord> filteredRecords;
-  final List<UsageTimelineRecord> timelineRecords;
-  final Map<int, Map<DateTime, _DayUsageAccumulator>> heatmapYears;
   final List<_ModelUsageSummary> topModels;
   final DateTime today;
   final int requestCount;
@@ -964,7 +1054,7 @@ class _UsageStatisticsViewData {
   int get totalTokens => inputTokens + outputTokens;
 
   String sourceSummaryLabel(AppLocalizations l10n) =>
-      '${l10n.settingsDataDetailedStatsSourceLabel}: ${_formatFullInt(filteredRecords.length)} / ${_formatFullInt(allRecordCount)}';
+      '${l10n.settingsDataDetailedStatsSourceLabel}: ${_formatFullInt(requestCount)} / ${_formatFullInt(allRecordCount)}';
 
   String costDisplay(AppLocalizations l10n) {
     if (costByCurrency.isEmpty) return '—';
@@ -981,30 +1071,23 @@ class _UsageStatisticsViewData {
         .join(' · ');
   }
 
-  /// Aggregates calendar days and applies the report date range to its KPIs.
+  /// Computes KPIs from the selected report window.
   factory _UsageStatisticsViewData.compute({
-    required List<core_proxy.UsageRequestRecord> records,
+    required core_proxy.UsageReport report,
     required UsagePricingIndex pricing,
-    required DateTimeRange? dateRange,
-    required String? selectedNodeId,
-    required String? localDeviceId,
+    required int total,
     required DateTime now,
   }) {
-    final startMs = dateRange?.start.millisecondsSinceEpoch;
-    final endMs = dateRange?.end.millisecondsSinceEpoch;
     final today = DateTime.utc(now.year, now.month, now.day);
-
-    final filtered = <core_proxy.UsageRequestRecord>[];
-    final timelineRecords = <UsageTimelineRecord>[];
-    final activeDays = <DateTime>{};
-    final heatmapYears = <int, Map<DateTime, _DayUsageAccumulator>>{
-      today.year: {},
-    };
-    final chats = <String>{};
+    final activeDays = <(int, int, int)>{};
+    for (final slot in report.activeSlots) {
+      final day = DateTime.fromMillisecondsSinceEpoch(slot * 900000);
+      activeDays.add((day.year, day.month, day.day));
+    }
     final costByCurrency = <String, double>{};
-    final waitSamples = <int>[];
-    final modelBuckets = <String, List<core_proxy.UsageRequestRecord>>{};
-
+    final modelBuckets =
+        <(String, String), List<core_proxy.UsageReportBucket>>{};
+    var requestCount = 0;
     var completedCount = 0;
     var issueCount = 0;
     var speedSampleCount = 0;
@@ -1017,101 +1100,30 @@ class _UsageStatisticsViewData {
     var separatelyBilledCacheWriteTokens = 0;
     var reasoningTokens = 0;
 
-    for (final record in records) {
-      if (selectedNodeId != null) {
-        final nodeId = record.originNodeId.trim();
-        final matchesSelected =
-            nodeId == selectedNodeId ||
-            (selectedNodeId == localDeviceId && nodeId.isEmpty);
-        if (!matchesSelected) continue;
-      }
-      final occurredAt = DateTime.fromMillisecondsSinceEpoch(
-        record.createdAtMs,
-      );
-      final dayKey = DateTime.utc(
-        occurredAt.year,
-        occurredAt.month,
-        occurredAt.day,
-      );
-      final resolvedCost = pricing.costForRecord(record);
-      if (!dayKey.isAfter(today)) {
-        heatmapYears
-            .putIfAbsent(dayKey.year, () => {})
-            .putIfAbsent(dayKey, _DayUsageAccumulator.new)
-            .add(record, resolvedCost);
-      }
-      if (startMs != null && record.createdAtMs < startMs) continue;
-      if (endMs != null && record.createdAtMs > endMs) continue;
-
-      filtered.add(record);
-      activeDays.add(dayKey);
-      final modelBucketKey = '${record.provider}::${record.modelName}';
-      modelBuckets.putIfAbsent(modelBucketKey, () => []).add(record);
-
-      if (record.chatId != null && record.chatId!.trim().isNotEmpty) {
-        chats.add(record.chatId!.trim());
-      }
-      if (record.status == core_proxy.UsageRequestStatus.completed) {
-        completedCount++;
-      } else {
-        issueCount++;
-      }
-      if (recordTokensPerSecond(record) != null) {
-        speedSampleCount++;
-      }
+    for (final record in report.buckets) {
+      modelBuckets
+          .putIfAbsent((record.provider, record.modelName), () => [])
+          .add(record);
+      requestCount += record.requestCount;
+      completedCount += record.completedCount;
+      issueCount += record.requestCount - record.completedCount;
+      speedSampleCount += record.speedSamples;
       inputTokens += record.inputTokens;
       outputTokens += record.outputTokens;
-      outputTokensWithoutReasoning += math.max(
-        0,
-        record.outputTokens - record.reasoningTokens,
-      ).toInt();
-      cachedInputTokens += record.cachedInputTokens.clamp(
-        0,
-        record.inputTokens,
-      ).toInt();
+      outputTokensWithoutReasoning += record.visibleOutput;
+      cachedInputTokens += record.cachedInputTokens;
       cacheWriteTokens += record.cacheWriteTokens;
-      if (record.reportedUsage?.cacheWriteSeparateBilling == true) {
-        separatelyBilledCacheWriteTokens += record.cacheWriteTokens.clamp(
-          0,
-          math.max(0, record.inputTokens - record.cachedInputTokens),
-        ).toInt();
-      }
+      separatelyBilledCacheWriteTokens += record.billedWrites;
       reasoningTokens += record.reasoningTokens;
-      if (record.waitDurationMs > 0) {
-        waitSamples.add(record.waitDurationMs);
-      }
-
-      final snapCurrency = record.currency.trim().toUpperCase();
-      if (resolvedCost != null) {
-        pricedRequestCount++;
+      final cost = pricing.costForBucket(record);
+      if (cost != null) {
+        pricedRequestCount += record.requestCount;
         costByCurrency.update(
-          resolvedCost.currency,
-          (prev) => prev + resolvedCost.cost,
-          ifAbsent: () => resolvedCost.cost,
+          cost.currency,
+          (previous) => previous + cost.cost,
+          ifAbsent: () => cost.cost,
         );
       }
-      timelineRecords.add(
-        UsageTimelineRecord(
-          occurredAt: occurredAt,
-          provider: record.provider,
-          model: record.modelName,
-          inputTokens: record.inputTokens,
-          outputTokens: record.outputTokens,
-          cachedInputTokens: record.cachedInputTokens,
-          cacheWriteTokens: record.cacheWriteTokens,
-          cacheWriteSeparateBilling:
-              record.reportedUsage?.cacheWriteSeparateBilling ?? false,
-          reasoningTokens: record.reasoningTokens,
-          waitDurationMs: record.waitDurationMs,
-          outputDurationMs: record.outputDurationMs,
-          stream: record.stream,
-          estimatedCostOverride: snapCurrency.isNotEmpty
-              ? record.estimatedCost
-              : null,
-          currencyOverride: snapCurrency.isNotEmpty ? snapCurrency : null,
-          pricing: pricing.forModel(record.provider, record.modelName),
-        ),
-      );
     }
 
     final topModels = <_ModelUsageSummary>[];
@@ -1126,8 +1138,8 @@ class _UsageStatisticsViewData {
           provider: first.provider,
           modelName: first.modelName,
           tokens: sumTokens,
-          requests: bucket.length,
-          avgSpeedTokPerSec: weightedAverageTokensPerSecond(bucket),
+          requests: bucket.fold<int>(0, (sum, row) => sum + row.requestCount),
+          avgSpeedTokPerSec: usageBucketSpeed(bucket),
         ),
       );
     }
@@ -1136,12 +1148,9 @@ class _UsageStatisticsViewData {
     final sortedCurrencies = costByCurrency.keys.toList()..sort();
 
     return _UsageStatisticsViewData(
-      filteredRecords: filtered,
-      timelineRecords: timelineRecords,
-      heatmapYears: heatmapYears,
       topModels: topModels.take(4).toList(),
       today: today,
-      requestCount: filtered.length,
+      requestCount: requestCount,
       completedCount: completedCount,
       issueCount: issueCount,
       speedSampleCount: speedSampleCount,
@@ -1153,15 +1162,41 @@ class _UsageStatisticsViewData {
       cacheWriteTokens: cacheWriteTokens,
       separatelyBilledCacheWriteTokens: separatelyBilledCacheWriteTokens,
       reasoningTokens: reasoningTokens,
-      avgSpeedTokPerSec: weightedAverageTokensPerSecond(filtered),
-      medianTtftMs: medianLatencyMs(waitSamples),
+      avgSpeedTokPerSec: usageBucketSpeed(report.buckets),
+      medianTtftMs: report.medians['total'],
       costByCurrency: costByCurrency,
       primaryCurrency: sortedCurrencies.firstOrNull,
       activeDays: activeDays.length,
-      uniqueChats: chats.length,
-      allRecordCount: records.length,
+      uniqueChats: report.uniqueChats,
+      allRecordCount: total,
     );
   }
+}
+
+/// Maps compact time buckets to local days independently of the report window.
+Map<int, Map<DateTime, _DayUsageAccumulator>> _calendarYears(
+  List<core_proxy.UsageCalendarBucket> buckets,
+  UsagePricingIndex pricing,
+  DateTime today,
+  String? selectedNodeId,
+  String? localDeviceId,
+) {
+  final years = <int, Map<DateTime, _DayUsageAccumulator>>{today.year: {}};
+  for (final bucket in buckets) {
+    final node = bucket.originNodeId.trim();
+    if (selectedNodeId != null &&
+        node != selectedNodeId &&
+        !(selectedNodeId == localDeviceId && node.isEmpty))
+      continue;
+    final local = DateTime.fromMillisecondsSinceEpoch(bucket.createdAtMs);
+    final day = DateTime.utc(local.year, local.month, local.day);
+    if (day.isAfter(today)) continue;
+    years
+        .putIfAbsent(day.year, () => {})
+        .putIfAbsent(day, _DayUsageAccumulator.new)
+        .add(bucket, pricing);
+  }
+  return years;
 }
 
 class _DayUsageAccumulator {
@@ -1169,15 +1204,33 @@ class _DayUsageAccumulator {
   int requestCount = 0;
   final Map<String, double> costByCurrency = <String, double>{};
 
-  /// Accumulates one request and its resolved cost for the calendar day.
-  void add(core_proxy.UsageRequestRecord record, UsageRecordCost? cost) {
-    totalTokens += record.inputTokens + record.outputTokens;
-    requestCount++;
-    if (cost != null && cost.cost > 0) {
+  /// Applies captured costs or model rates to a group of requests.
+  void add(core_proxy.UsageCalendarBucket bucket, UsagePricingIndex pricing) {
+    totalTokens += bucket.inputTokens + bucket.outputTokens;
+    requestCount += bucket.requestCount;
+    var currency = bucket.currency.trim().toUpperCase();
+    var amount = bucket.estimatedCost;
+    if (currency.isEmpty) {
+      final price = pricing.forModel(bucket.provider, bucket.modelName);
+      if (price == null) return;
+      final estimate = price.estimate(
+        input: bucket.inputTokens,
+        cached: bucket.cachedInputTokens,
+        cacheWrite: bucket.cacheWriteTokens,
+        cacheWriteSeparateBilling: bucket.cacheWriteTokens > 0,
+        output: bucket.outputTokens,
+      );
+      if (estimate == null) return;
+      currency = price.currency.trim().toUpperCase();
+      amount = price.billingMode == 'COUNT'
+          ? estimate * bucket.requestCount
+          : estimate;
+    }
+    if (amount > 0) {
       costByCurrency.update(
-        cost.currency,
-        (prev) => prev + cost.cost,
-        ifAbsent: () => cost.cost,
+        currency,
+        (prev) => prev + amount,
+        ifAbsent: () => amount,
       );
     }
   }

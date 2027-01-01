@@ -270,6 +270,21 @@ fn formatSpaceMembers(state: &RuntimeCoreNodeRouteState) -> String {
 }
 
 impl RuntimeCoreNodeRouteState {
+    /// Pins a file operation to the resolved device while sharing identity across managed copies.
+    #[allow(non_snake_case)]
+    pub(crate) fn resolveFileLocation(&self, address: &str) -> Result<serde_json::Value, String> {
+        use operit_vfs::VfsPath;
+        let (owner, path) = match self.resolveQualifiedVfsPath(address)? {
+            QualifiedVfsResolution::LocalPath(path) => (&self.currentNodeId, path),
+            QualifiedVfsResolution::RemoteTarget { node, innerPath, .. } => (&node.nodeId, innerPath),
+        };
+        let path = VfsPath::normalizeVfsPath(path)?;
+        let identity = VfsPath::fileIdentity(owner, &path)?;
+        let remote = owner != &self.currentNodeId;
+        let address = if remote { VfsPath::nodePath(owner, &path) } else { path };
+        Ok(serde_json::json!({ "address": address, "remote": remote, "identity": identity }))
+    }
+
     /// Resolves one path argument against live route state.
     ///
     /// A prefix matching this device short-circuits to its inner local path.
@@ -438,7 +453,7 @@ pub trait ToolRuntimeSupport: Send + Sync {
     #[allow(non_snake_case)]
     fn listModelSummaries(
         &self,
-    ) -> Result<Vec<operit_plugin_sdk::js_sdk::models::ModelsSummary>, String>;
+    ) -> futures_util::future::BoxFuture<'_, Result<Vec<operit_plugin_sdk::js_sdk::models::ModelsSummary>, String>>;
     /// Synthesizes encoded audio through the configured provider on this host.
     fn synthesizeSpeech(&self, _request: operit_plugin_sdk::js_sdk::tts::TtsSynthesizeRequest)
         -> futures_util::future::BoxFuture<'_, Result<operit_plugin_sdk::js_sdk::results::TtsSynthesizeResultData, String>> {
@@ -465,19 +480,19 @@ pub trait ToolRuntimeSupport: Send + Sync {
     #[allow(non_snake_case)]
     fn listTtsConfigs(
         &self,
-    ) -> Result<Vec<operit_plugin_sdk::js_sdk::tts::TtsConfig>, String>;
+    ) -> futures_util::future::BoxFuture<'_, Result<Vec<operit_plugin_sdk::js_sdk::tts::TtsConfig>, String>>;
     /// Lists complete independent named appearance snapshots from the ordinary canonical preference manager.
     #[allow(non_snake_case)]
-    fn listThemeConfigs(&self) -> Result<Vec<operit_plugin_sdk::js_sdk::theme::ThemeConfig>, String>;
+    fn listThemeConfigs(&self) -> futures_util::future::BoxFuture<'_, Result<Vec<operit_plugin_sdk::js_sdk::theme::ThemeConfig>, String>>;
     /// Applies one exact existing named appearance snapshot and its active ID in the canonical transaction.
     #[allow(non_snake_case)]
-    fn applyThemeConfig(&self, id: String) -> Result<operit_plugin_sdk::js_sdk::theme::ThemeConfig, String>;
+    fn applyThemeConfig(&self, id: String) -> futures_util::future::BoxFuture<'_, Result<operit_plugin_sdk::js_sdk::theme::ThemeConfig, String>>;
     /// Reads the actual current canonical speech ID without resolving any plugin-owned usage.
     #[allow(non_snake_case)]
     fn getCurrentTtsConfigId(&self) -> Result<String, String>;
     /// Selects only the exact existing canonical speech ID and propagates validation or persistence errors.
     #[allow(non_snake_case)]
-    fn setCurrentTtsConfigId(&self, id: String) -> Result<String, String>;
+    fn setCurrentTtsConfigId(&self, id: String) -> futures_util::future::BoxFuture<'_, Result<String, String>>;
     /// Reads actual tool source registries after the one initial registry load has completed.
     #[allow(non_snake_case)]
     fn readToolSourceCatalog<'a>(
@@ -496,15 +511,15 @@ pub trait ToolRuntimeSupport: Send + Sync {
 
     /// Reads one stored environment variable.
     #[allow(non_snake_case)]
-    fn readEnvironmentVariable(&self, packageName: &str, key: &str) -> Result<Option<String>, String>;
+    fn readEnvironmentVariable<'a>(&'a self, packageName: &'a str, key: &'a str) -> futures_util::future::BoxFuture<'a, Result<Option<String>, String>>;
 
     /// Writes one stored environment variable.
     #[allow(non_snake_case)]
-    fn writeEnvironmentVariable(&self, packageName: &str, key: &str, value: &str) -> Result<(), String>;
+    fn writeEnvironmentVariable<'a>(&'a self, packageName: &'a str, key: &'a str, value: &'a str) -> futures_util::future::BoxFuture<'a, Result<(), String>>;
 
     /// Removes one stored environment variable.
     #[allow(non_snake_case)]
-    fn removeEnvironmentVariable(&self, packageName: &str, key: &str) -> Result<(), String>;
+    fn removeEnvironmentVariable<'a>(&'a self, packageName: &'a str, key: &'a str) -> futures_util::future::BoxFuture<'a, Result<(), String>>;
 
     /// Returns built-in and internal tool prompt categories for SDK discovery.
     #[allow(non_snake_case)]
@@ -532,11 +547,11 @@ pub trait ToolRuntimeSupport: Send + Sync {
 
     /// Returns whether a skill is visible to AI package activation.
     #[allow(non_snake_case)]
-    fn isSkillVisibleToAi(&self, skillName: &str) -> bool;
+    fn isSkillVisibleToAi<'a>(&'a self, skillName: &'a str) -> futures_util::future::BoxFuture<'a, bool>;
 
     /// Updates AI visibility for a skill package.
     #[allow(non_snake_case)]
-    fn setSkillVisibleToAi(&self, skillName: &str, visible: bool) -> Result<(), String>;
+    fn setSkillVisibleToAi<'a>(&'a self, skillName: &'a str, visible: bool) -> futures_util::future::BoxFuture<'a, Result<(), String>>;
 
     /// Generates an MCP plugin description using parent-owned model services.
     #[allow(non_snake_case)]
@@ -548,11 +563,11 @@ pub trait ToolRuntimeSupport: Send + Sync {
 
     /// Starts parent-owned chat services.
     #[allow(non_snake_case)]
-    fn startChatServices(&self) -> Result<(), String>;
+    fn startChatServices(&self) -> futures_util::future::BoxFuture<'_, Result<(), String>>;
 
     /// Stops parent-owned chat services.
     #[allow(non_snake_case)]
-    fn stopChatServices(&self) -> Result<(), String>;
+    fn stopChatServices(&self) -> futures_util::future::BoxFuture<'_, Result<(), String>>;
 
     /// Reads execution occupancy and the actual model round from one shared snapshot.
     #[allow(non_snake_case)]
@@ -564,6 +579,9 @@ pub trait ToolRuntimeSupport: Send + Sync {
         &'a self,
         chatId: &'a str,
     ) -> ToolRuntimeSupportFuture<'a, Result<(), String>>;
+
+    /// Deletes a conversation through the main runtime so its selection follows the deletion.
+    fn deleteMainChat<'a>(&'a self, chatId: &'a str) -> ToolRuntimeSupportFuture<'a, Result<bool, String>>;
 
     /// Creates a workspace conversation with explicit source and opaque creation input.
     #[allow(non_snake_case)]
@@ -587,31 +605,31 @@ pub trait ToolRuntimeSupport: Send + Sync {
         -> futures_util::future::BoxFuture<'a, Result<operit_plugin_sdk::js_sdk::results::ChatCancelScheduledMessageResultData, String>>;
 
     /// Reads one authenticated owner's object extension directly from an existing record.
-    fn readChatExtension(
-        &self,
-        owner: &str,
-        target: &operit_plugin_sdk::js_sdk::chat::ChatExtensionTarget,
-    ) -> Result<Option<operit_plugin_sdk::js_sdk::core::JsonObject>, String>;
+    fn readChatExtension<'a>(
+        &'a self,
+        owner: &'a str,
+        target: &'a operit_plugin_sdk::js_sdk::chat::ChatExtensionTarget,
+    ) -> futures_util::future::BoxFuture<'a, Result<Option<operit_plugin_sdk::js_sdk::core::JsonObject>, String>>;
 
     /// Replaces one authenticated owner's object extension directly on an existing record.
-    fn writeChatExtension(
-        &self,
-        owner: &str,
-        target: &operit_plugin_sdk::js_sdk::chat::ChatExtensionTarget,
+    fn writeChatExtension<'a>(
+        &'a self,
+        owner: &'a str,
+        target: &'a operit_plugin_sdk::js_sdk::chat::ChatExtensionTarget,
         value: operit_plugin_sdk::js_sdk::core::JsonObject,
-    ) -> Result<operit_plugin_sdk::js_sdk::core::JsonObject, String>;
+    ) -> futures_util::future::BoxFuture<'a, Result<operit_plugin_sdk::js_sdk::core::JsonObject, String>>;
 
     /// Deletes one authenticated owner's extension directly from an existing record.
-    fn deleteChatExtension(
-        &self,
-        owner: &str,
-        target: &operit_plugin_sdk::js_sdk::chat::ChatExtensionTarget,
-    ) -> Result<bool, String>;
+    fn deleteChatExtension<'a>(
+        &'a self,
+        owner: &'a str,
+        target: &'a operit_plugin_sdk::js_sdk::chat::ChatExtensionTarget,
+    ) -> futures_util::future::BoxFuture<'a, Result<bool, String>>;
 
     /// Admits one authenticated message and returns its bounded semantic observation before generation awaits.
-    fn openPluginChatMessage(
-        &self, owner: &str, request: operit_plugin_sdk::js_sdk::chat::ChatSendRequest, observeParts: bool,
-    ) -> Result<operit_plugin_sdk::js_sdk::JsAsyncIterable<operit_plugin_sdk::js_sdk::chat::ChatSendEvent>, String>;
+    fn openPluginChatMessage<'a>(
+        &'a self, owner: &'a str, request: operit_plugin_sdk::js_sdk::chat::ChatSendRequest, observeParts: bool,
+    ) -> futures_util::future::BoxFuture<'a, Result<operit_plugin_sdk::js_sdk::JsAsyncIterable<operit_plugin_sdk::js_sdk::chat::ChatSendEvent>, String>>;
 
     /// Captures and requests cancellation of this owner's current execution before any asynchronous model access.
     fn requestPluginChatCancellation(
@@ -851,6 +869,24 @@ mod tests {
             state.resolveQualifiedVfsPath("/operitapp/workspaces/chat-a").unwrap(),
             QualifiedVfsResolution::LocalPath("/operitapp/workspaces/chat-a")
         );
+    }
+
+    /// Replicas share a key while physical copies keep their owner, even through aliases.
+    #[test]
+    fn file_location_keeps_identity_separate_from_the_transfer_address() {
+        let state = state(vec![
+            status("core-2-local", "desk", "local", true),
+            status("core-1-cas", "cas", "peer", true),
+        ]);
+        let local = state.resolveFileLocation("/operitapp/workspaces/w/a.pdf").unwrap();
+        let remote = state.resolveFileLocation("cas:/app/workspaces/w/a.pdf").unwrap();
+        assert_eq!(local["identity"], remote["identity"]);
+        assert_eq!(remote["address"], "core-1-cas://app/workspaces/w/a.pdf");
+        assert_eq!(remote["remote"], true);
+        let physical = state.resolveFileLocation("desk://mnt/demo/a.pdf").unwrap();
+        assert_eq!(physical["remote"], false);
+        assert_eq!(physical["identity"], "core-2-local://virtual/demo/a.pdf");
+        assert_ne!(physical["identity"], state.resolveFileLocation("cas://virtual/demo/a.pdf").unwrap()["identity"]);
     }
 
     /// Unknown and ambiguous path prefixes fail with candidate lists.

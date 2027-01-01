@@ -78,10 +78,34 @@ void main() {
   });
 
   for (final style in ['agent', 'classic']) {
+    testWidgets('$style disables send without a selected chat', (tester) async {
+      final fixture = _ContentFixture();
+      addTearDown(fixture.dispose);
+      await tester.pumpWidget(fixture.screen(style));
+      await tester.pump();
+      final send = find.byKey(const ValueKey('chat.send'));
+      expect(find.byType(TextField), findsOneWidget);
+      for (final draft in ['', 'draft']) {
+        fixture.controller.text = draft;
+        await tester.pump();
+        final button = tester.widget<ThemeComposerActionButton>(
+          find.descendant(
+            of: send,
+            matching: find.byType(ThemeComposerActionButton),
+          ),
+        );
+        expect(button.onPressed, isNull);
+        expect(button.icon, Icons.block);
+        expect(button.imageAsset, isNull);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('$style transcript snapshots retain the composer and draft', (
       tester,
     ) async {
-      final fixture = _ContentFixture();
+      final fixture = _ContentFixture(chatId: 'chat-a');
       addTearDown(fixture.dispose);
       await tester.pumpWidget(fixture.screen(style));
       await tester.pump();
@@ -141,7 +165,7 @@ void main() {
     testWidgets('$style tool progress updates only its action button', (
       tester,
     ) async {
-      final fixture = _ContentFixture();
+      final fixture = _ContentFixture(chatId: 'chat-a');
       addTearDown(fixture.dispose);
       await tester.pumpWidget(fixture.screen(style, loading: true));
       await tester.pump();
@@ -257,7 +281,7 @@ void main() {
   testWidgets('selection actions observe messages arriving independently', (
     tester,
   ) async {
-    final fixture = _ContentFixture();
+    final fixture = _ContentFixture(chatId: 'chat-a');
     addTearDown(fixture.dispose);
     fixture.messages.value = [_message(0)];
     await tester.pumpWidget(fixture.screen('agent', selecting: true));

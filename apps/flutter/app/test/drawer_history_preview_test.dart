@@ -313,6 +313,26 @@ void main() {
     expect(_workspaceIds(tester), isNot(contains('A-6')));
   });
 
+  testWidgets('unread and failed children do not retain preview roots', (tester) async {
+    final bridge = _DrawerBridge();
+    bridge._preferencesFor('chat_replies.preferences.json')['reply:A-6'] = '100:1';
+    await _pumpDrawer(
+      tester,
+      bridge,
+      [
+        ..._histories('A', 6),
+        _history('A', 6, parentChatId: 'A-4'),
+        _history('A', 7, parentChatId: 'A-5'),
+      ],
+      attention: {'A-7': DrawerAttention.failed},
+    );
+    expect(_workspaceIds(tester), ['A-0', 'A-1', 'A-2', 'A-3']);
+    expect(find.text('展开更多 2'), findsOneWidget);
+    await tester.tap(_limitButton('A'));
+    await _pumpSidebar(tester);
+    expect(_workspaceIds(tester), containsAll(['A-4', 'A-5']));
+  });
+
   testWidgets(
     'workspace preview retains parents of active descendants and counts roots',
     (tester) async {
@@ -652,6 +672,46 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final desktop in [false, true]) {
+    testWidgets('drawer restores folded headings on remount desktop:$desktop', (
+      tester,
+    ) async {
+      final bridge = _DrawerBridge();
+      final histories = [
+        _history('A', 0),
+        _history('B', 0, unbound: true, groupName: 'Design'),
+      ];
+
+      /// Recreates the drawer while retaining only the preference store.
+      Future<void> reopen() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _pumpDrawer(
+          tester,
+          bridge,
+          histories,
+          conversationsOnly: desktop,
+          showRecents: true,
+        );
+      }
+
+      await reopen();
+      final project = find.byKey(const ValueKey('workspace-header:workspace:A'));
+      final recent = find.byKey(const ValueKey('recent-history-header'));
+      for (final header in [project, recent, find.text('Design')]) {
+        await tester.tap(header);
+        await _pumpSidebar(tester);
+      }
+      await reopen();
+      expect(_workspaceIds(tester), isEmpty);
+      expect(_recentIds(tester), isEmpty);
+      await tester.tap(project);
+      await _pumpSidebar(tester);
+      await reopen();
+      expect(_workspaceIds(tester), ['A-0']);
+      expect(_recentIds(tester), isEmpty);
+    });
+  }
 
   testWidgets(
     'desktop starts with all projects open independently of the mobile drawer',

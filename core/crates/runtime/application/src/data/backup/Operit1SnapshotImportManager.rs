@@ -344,6 +344,7 @@ struct Operit1Room {
     connection: Box<dyn RuntimeSqliteConnection>,
     schema: Operit1RoomSchemaVersion,
     messageKeys: HashMap<String, Vec<(String, i64)>>,
+    chatTargets: HashMap<String, String>,
 }
 
 /// Owns a private staging directory, including any sidecars created by SQLite itself.
@@ -506,9 +507,9 @@ impl Operit1SnapshotImportManager {
             let outcome: Result<(), String> = async {
                 match *section {
                     "model_config" => result.modelConfig = Some(self.importAllModelConfigsFromParsed(&parsed, &mut result.issues).await?),
-                    "speech" => self.importSpeechPreferences(&parsed)?,
+                    "speech" => self.importSpeechPreferences(&parsed).await?,
                     "preferences" => (result.importedDatastoreFiles, result.importedDatastoreKeys) =
-                        self.importDataStorePreferences(&parsed, &plan, &mut result.issues)?,
+                        self.importDataStorePreferences(&parsed, &plan, &mut result.issues).await?,
                     "files" => {
                         let files = self.importSnapshotFiles(&parsed, &plan, &mut result.issues)?;
                         result.importedFiles = files.importedFiles;
@@ -519,18 +520,18 @@ impl Operit1SnapshotImportManager {
                     "characters" => {
                         (result.importedMemories, result.importedMemoryLinks) = self.importCharactersAndMemory(
                             &parsed, &plan, &mut room, importChats, &mut result.issues,
-                        )?;
-                        crate::data::preferences::BuiltinPluginPreferences::enableImportedCharacters(self.storageHost.clone())?;
+                        ).await?;
+                        crate::data::preferences::BuiltinPluginPreferences::enableImportedCharacters(self.storageHost.clone()).await?;
                     }
                     "chats" => {
                         (result.importedChats, result.importedMessages) = self.importChatDatabase(
                             room.get()?, &plan, &mut result.issues,
-                        )?;
+                        ).await?;
                     }
                     "statistics" => {
                         (result.importedTokenUsageRecords, result.importedTokenStatsModels) = self.importTokenStatistics(
                             room.get()?, &mut result.issues,
-                        )?;
+                        ).await?;
                     }
                     _ => unreachable!(),
                 }
@@ -548,11 +549,11 @@ impl Operit1SnapshotImportManager {
 
     /// Adopts speech configuration only; legacy character, group, tag and memory records remain source data.
     #[allow(non_snake_case)]
-    fn importSpeechPreferences(&self, parsed: &ParsedOperit1Snapshot) -> Result<(), String> {
+    async fn importSpeechPreferences(&self, parsed: &ParsedOperit1Snapshot) -> Result<(), String> {
         if let Some(config) = buildOperit2TtsConfig(parsed)? {
             let manager =
                 TtsConfigManager::newWithStorage(self.paths.clone(), self.storageHost.clone());
-            importOperit1TtsConfig(&manager, config)?;
+            importOperit1TtsConfig(&manager, config).await?;
         }
         Ok(())
     }
@@ -622,7 +623,7 @@ impl Operit1SnapshotImportManager {
                 FunctionType::CHAT,
                 ModelConfigDefaults::DEFAULT_PROVIDER_ID.to_string(),
                 modelId.clone(),
-            )
+            ).await
             .map_err(|error| error.to_string())?;
 
         Ok(operit1ModelImportResult(&provider, modelId, provider.models.len() as i32))
@@ -630,7 +631,7 @@ impl Operit1SnapshotImportManager {
 
     #[allow(non_snake_case)]
     /// Imports mapped Operit1 DataStore preferences and reports each written file.
-    fn importDataStorePreferences(
+    async fn importDataStorePreferences(
         &self,
         parsed: &ParsedOperit1Snapshot,
         fileImportPlan: &SnapshotFileImportPlan,
@@ -647,7 +648,7 @@ impl Operit1SnapshotImportManager {
             let Some(preferences) = parsed.archive.datastorePreferences.get(&entryName) else {
                 continue;
             };
-            let outcome = (|| -> Result<usize, String> {
+            let outcome: Result<usize, String> = async {
                 let encodedPreferences = adoptedOperit1PreferenceEntries(preferences, fileImportPlan)?;
                 if encodedPreferences.is_empty() { return Ok(0); }
                 let mut adopted = operit_store::PreferencesDataStore::emptyPreferences();
@@ -711,10 +712,10 @@ impl Operit1SnapshotImportManager {
                             // Imported ordinary appearance does not belong to the target's selected saved theme.
                             target.set(&stringPreferencesKey("active_theme_config_id"), Value::Null);
                         }
-                    })
+                    }).await
                     .map_err(|error| error.to_string())?;
                 Ok(encodedPreferences.len())
-            })();
+            }.await;
             match outcome {
                 Ok(0) => continue,
                 Ok(count) => { fileCount += 1; keyCount += count as i32; }
@@ -746,9 +747,35 @@ impl Operit1SnapshotImportManager {
         Ok((fileCount, keyCount))
     }
 
+    /// Resolve terminal chat deletions before publishing references or staging any binding batch.
+    async fn prepareChatImport<'a>(
+        &self,
+        ids: impl Iterator<Item = &'a String>,
+        targets: &mut HashMap<String, String>,
+    ) -> Result<ChatHistoryManager, String> {
+        use sha2::{Digest, Sha256};
+        let manager = ChatHistoryManager::getInstanceWithStorage(self.storageHost.clone(), self.sqliteHost.clone(), self.paths.clone()).await
+            .map_err(|error| error.to_string())?;
+        let mut pending = ids.filter(|id| !targets.contains_key(*id)).collect::<Vec<_>>();
+        targets.extend(pending.iter().map(|&id| (id.clone(), id.clone())));
+        while !pending.is_empty() {
+            let batch = pending.iter().map(|&id| targets[id].as_str()).collect::<Vec<_>>();
+            let deleted = manager.deletedChatIds(&batch).await.map_err(|error| error.to_string())?;
+            pending.retain(|&id| deleted.contains(&targets[id]));
+            // Only deleted identities advance to the next deterministic generation.
+            for &source in &pending {
+                let digest = Sha256::digest(format!("operit1:chat:{}", targets[source]));
+                let mut bytes = [0; 16];
+                bytes.copy_from_slice(&digest[..16]);
+                targets.insert(source.clone(), uuid::Builder::from_custom_bytes(bytes).into_uuid().to_string());
+            }
+        }
+        Ok(manager)
+    }
+
     #[allow(non_snake_case)]
     /// Imports Operit1 chats while reporting parsed messages and persisted chats.
-    fn importChatDatabase(
+    async fn importChatDatabase(
         &self,
         room: &mut Operit1Room,
         fileImportPlan: &SnapshotFileImportPlan,
@@ -756,41 +783,29 @@ impl Operit1SnapshotImportManager {
     ) -> Result<(i32, i32), String> {
         let connection = room.connection.as_mut();
         let (totalChatCount, totalMessageCount) = operit1ChatDatabaseCounts(connection)?;
-        let mut parsedMessageCount = 0usize;
-        let mut parsedMessageProgressThrottle = Operit1SnapshotProgressThrottle::new();
-        let mut onMessageParsed = |parsedChatCount: usize| {
-            parsedMessageCount += 1;
-            if parsedMessageProgressThrottle
-                .shouldPublish(parsedMessageCount, totalMessageCount as usize)
-            {
-                publishOperit1SnapshotCountedProgress(
-                    "chats",
-                    "迁移聊天记录",
-                    format!(
-                        "正在解析聊天：{parsedChatCount}/{totalChatCount} 个会话，{parsedMessageCount}/{totalMessageCount} 条消息。"
-                    ),
-                    5.0 / 7.0,
-                    0.79,
-                    parsedMessageCount,
-                    totalMessageCount as usize,
-                );
-            }
-        };
-        let manager = ChatHistoryManager::getInstanceWithStorage(self.storageHost.clone(), self.sqliteHost.clone(), self.paths.clone())
-            .map_err(|error| error.to_string())?;
+        let mut parsed = 0usize;
+        let mut throttle = Operit1SnapshotProgressThrottle::new();
         let mut archive = readOperit1ChatMetadata(room.schema, connection, fileImportPlan, issues)?;
-        let writer = CharacterPluginWriter::open(self.sqliteHost.clone(), self.storageHost.clone())?;
-        let cards = operit1RoleCatalog(&writer, "cards")?;
-        let groups = operit1RoleCatalog(&writer, "groups")?;
+        let manager = self.prepareChatImport(archive.chats.iter().map(|chat| &chat.id), &mut room.chatTargets).await?;
+        let writer = CharacterPluginWriter::open(self.sqliteHost.clone(), self.storageHost.clone()).await?;
+        let cards = operit1RoleCatalog(&writer, "cards").await?;
+        let groups = operit1RoleCatalog(&writer, "groups").await?;
         for workspace in archive.workspaces {
-            manager.upsertWorkspace(workspace).map_err(|error| error.to_string())?;
+            manager.upsertWorkspace(workspace).await.map_err(|error| error.to_string())?;
         }
         const BINDING_BATCH_SIZE: usize = 64;
         let mut chatCount = 0;
         let mut messageCount = 0;
         let mut position = 0;
         for batch in archive.chats.chunks_mut(BINDING_BATCH_SIZE) {
-            let conflicts = match resolveOperit1ArchiveBindings(batch, &writer, &cards, &groups) {
+            let sources = batch.iter_mut().map(|chat| {
+                if let Some(target) = chat.parentChatId.as_ref().and_then(|id| room.chatTargets.get(id)) {
+                    chat.parentChatId = Some(target.clone());
+                }
+                let target = room.chatTargets[&chat.id].clone();
+                std::mem::replace(&mut chat.id, target)
+            }).collect::<Vec<_>>();
+            let conflicts = match resolveOperit1ArchiveBindings(batch, &writer, &cards, &groups).await {
                 Ok(conflicts) => conflicts,
                 Err(error) => {
                     let first = position + 1;
@@ -800,25 +815,32 @@ impl Operit1SnapshotImportManager {
                 }
             };
             let mut bindings = Vec::new();
-            for chat in batch {
+            for (chat, source) in batch.iter().zip(sources) {
                 position += 1;
-                let keys = room.messageKeys.remove(&chat.id);
+                let keys = room.messageKeys.remove(&source);
                 if conflicts.contains(&chat.id) {
-                    issues.push(format!("chats/{}/bindings: Import would replace chat_drafts/{}", chat.id, chat.id));
+                    issues.push(format!("chats/{source}/bindings: Import would replace chat_drafts/{}", chat.id));
                     continue;
                 }
                 let mut written = 0;
-                let result = manager.importArchivedChatStream(chat, |write| {
-                    streamOperit1Messages(connection, room.schema, &chat.id, keys, |mut message| {
+                let result = manager.appendArchivedChatStream(chat, |write| {
+                    streamOperit1Messages(connection, room.schema, &source, keys, |mut message| {
                         adoptOperit1Authors(&mut message, &cards)?;
                         write(message)?;
                         written += 1;
-                        onMessageParsed(position);
+                        parsed += 1;
+                        if throttle.shouldPublish(parsed, totalMessageCount as usize) {
+                            publishOperit1SnapshotCountedProgress(
+                                "chats", "迁移聊天记录",
+                                format!("正在解析聊天：{position}/{totalChatCount} 个会话，{parsed}/{totalMessageCount} 条消息。"),
+                                5.0 / 7.0, 0.79, parsed, totalMessageCount as usize,
+                            );
+                        }
                         Ok(())
                     })
-                });
+                }).await;
                 if let Err(error) = result {
-                    issues.push(format!("chats/{}: {error}", chat.id));
+                    issues.push(format!("chats/{source}: {error}"));
                     continue;
                 }
                 if chat.pluginExtensions.contains_key(super::CharacterPluginMigration::PLUGIN_ID) {
@@ -827,15 +849,16 @@ impl Operit1SnapshotImportManager {
                 chatCount += 1;
                 messageCount += written;
             }
-            if let Err(error) = writer.publishChatDrafts(&bindings, issues) {
+            if let Err(error) = writer.publishChatDrafts(&bindings, issues).await {
                 issues.push(format!("chats/bindings: {error}（本批 {} 个绑定保留为草稿）", bindings.len()));
             }
         }
+        manager.finishChatImport().await;
         Ok((chatCount, messageCount))
     }
 
     /// Reads bounded keyset pages and reports progress only after each target transaction commits.
-    fn importTokenStatistics(
+    async fn importTokenStatistics(
         &self,
         room: &mut Operit1Room,
         issues: &mut Vec<String>,
@@ -850,7 +873,7 @@ impl Operit1SnapshotImportManager {
         let store = UsageStatisticsStore::new(self.storageHost.clone(), self.sqliteHost.clone());
         let mut throttle = Operit1SnapshotProgressThrottle::new();
         let mut processed = 0;
-        let mut import = |sql: &str, count: i32, table: TokenImportTable| {
+        let mut import = async |sql: &str, count: i32, table: TokenImportTable| {
             let mut first = 0;
             let mut next = i64::MIN;
             let mut written = 0;
@@ -859,7 +882,7 @@ impl Operit1SnapshotImportManager {
                     .map_err(|error| error.to_string())?;
                 let last = rows.last().ok_or("Room statistics count changed during import")?;
                 let id = sqliteRowI64(last, 0, "statistics.rowId")?;
-                written += store.importTokenPage(table, &rows, first, issues)?;
+                written += store.importTokenPage(table, &rows, first, issues).await?;
                 first += rows.len();
                 processed += rows.len();
                 if throttle.shouldPublish(processed, total) {
@@ -878,13 +901,13 @@ impl Operit1SnapshotImportManager {
                 uncachedInputTokens, cachedInputTokens, cacheWriteTokens, totalInputTokens, outputTokens
              FROM token_usage_records WHERE id >= ?1 ORDER BY id LIMIT 512",
             usage, TokenImportTable::Usage,
-        )?;
+        ).await?;
         let models = import(
             "SELECT rowid, configId, provider, model, billingMode, currency, inputPricePerMillion,
                 cachedInputPricePerMillion, cacheWritePricePerMillion, outputPricePerMillion, pricePerRequest
              FROM token_stats_models WHERE rowid >= ?1 ORDER BY rowid LIMIT 512",
             pricing, TokenImportTable::Pricing,
-        )?;
+        ).await?;
         Ok((records, models))
     }
 
@@ -940,7 +963,7 @@ impl Operit1SnapshotImportManager {
         }
         let mut connection = self.sqliteHost.openSqliteDatabase(&path).map_err(|error| error.to_string())?;
         let schema = prepareOperit1RoomImport(connection.as_mut())?;
-        Ok(Operit1Room { connection, schema, messageKeys: HashMap::new() })
+        Ok(Operit1Room { connection, schema, messageKeys: HashMap::new(), chatTargets: HashMap::new() })
     }
 }
 

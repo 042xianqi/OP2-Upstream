@@ -28,6 +28,23 @@ fn native_context(host: Arc<dyn JsExecutionHost>, owner: &str) -> engine::JsCall
     }
 }
 
+/// Preserves a call's last successful environment value when persistence fails.
+#[tokio::test]
+async fn environment_write_failure_preserves_call_value() {
+    let host = Arc::new(TestPluginConfigExecutionHost {
+        environmentWriteError: Some("Environment storage rejected the write".into()),
+        ..Default::default()
+    });
+    let mut context = native_context(host.clone(), "owner");
+    context.environmentOwner = Some(operit_plugin_sdk::javascript::JsEnvironmentOwner::Package("owner".into()));
+    context.envOverrides.store(Arc::new(BTreeMap::from([("key".into(), "previous".into())])));
+
+    let error = engine::setHostEnvironmentValue(&context, "key", "new").await.unwrap_err();
+    assert_eq!(error, "Environment storage rejected the write");
+    assert_eq!(context.envOverrides.load()["key"], "previous");
+    assert!(!host.environment.lock().unwrap().contains_key("key"));
+}
+
 /// Activates the production native boundary with an exact call identity.
 fn activate(call_id: &str, cancelled: bool) {
     engine::executeHostOperation(
@@ -162,7 +179,7 @@ fn page_params() -> BTreeMap<String, Value> {
 #[tokio::test(flavor = "current_thread")]
 async fn async_action_reads_its_snapshot_after_overlapping_render() {
     let host = Arc::new(TestPluginConfigExecutionHost::default());
-    let engine = newTestJsEngine(host.clone());
+    let engine = newTestJsEngine(host.clone()).await;
     let params = page_params();
     let script = r#"
         exports.default = function(ctx) {
@@ -216,7 +233,7 @@ async fn async_action_reads_its_snapshot_after_overlapping_render() {
 #[tokio::test(flavor = "current_thread")]
 async fn timer_action_reads_its_page_resources() {
     let host = Arc::new(TestPluginConfigExecutionHost::default());
-    let engine = newTestJsEngine(host.clone());
+    let engine = newTestJsEngine(host.clone()).await;
     let params = page_params();
     let script = r#"
         exports.default = function(ctx) {
@@ -256,7 +273,7 @@ async fn timer_action_reads_its_page_resources() {
 #[tokio::test(flavor = "current_thread")]
 async fn theme_effect_reads_its_page_resources_after_await() {
     let host = Arc::new(TestPluginConfigExecutionHost::default());
-    let engine = newTestJsEngine(host.clone());
+    let engine = newTestJsEngine(host.clone()).await;
     let mut params = page_params();
     params.insert(
         "theme".into(),
@@ -321,7 +338,7 @@ async fn theme_effect_reads_its_page_resources_after_await() {
 #[tokio::test(flavor = "current_thread")]
 async fn webview_callback_reads_its_page_resources_after_await() {
     let host = Arc::new(TestPluginConfigExecutionHost::default());
-    let engine = newTestJsEngine(host.clone());
+    let engine = newTestJsEngine(host.clone()).await;
     let params = page_params();
     let script = r#"
         __operitNativeComposeWebViewControllerCommandSuspend = async function(_owner, command) {
@@ -394,7 +411,7 @@ async fn detached_callback_reads_its_package_resources() {
                 resources: (*page_resources("detached-owner")).clone(),
             }),
         },
-    )
+    ).await
     .unwrap();
     let mut params = page_params();
     params.insert(
@@ -446,7 +463,7 @@ async fn detached_callback_reads_its_package_resources() {
 #[tokio::test(flavor = "current_thread")]
 async fn cancelled_action_reads_its_snapshot_during_cleanup() {
     let host = Arc::new(TestPluginConfigExecutionHost::default());
-    let engine = newTestJsEngine(host.clone());
+    let engine = newTestJsEngine(host.clone()).await;
     let params = page_params();
     let script = r#"
         exports.default = function(ctx) {

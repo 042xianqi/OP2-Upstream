@@ -135,11 +135,12 @@ fn route_rules(store: &PreferencesDataStore, original: &Transaction, version: u3
     transaction
 }
 
-pub(crate) fn migrate_entries(
+/// Converts replay entries against the retained migration sources for this owner.
+pub(crate) async fn migrate_entries(
     store: &PreferencesDataStore,
     version: u32,
     baseline: &Preferences,
-    entries: &mut Vec<PreferencesSyncedEntry>,
+    entries: &mut [PreferencesSyncedEntry],
 ) -> Result<(), Error> {
     if !entries.iter().any(|entry| {
         entry.identityAlias().is_none() && entry.schemaVersion().unwrap_or(0) < version
@@ -147,16 +148,16 @@ pub(crate) fn migrate_entries(
         return Ok(());
     }
     let mut current = data(store, baseline)?;
-    let retained: Vec<Data> = journal(store)?.withJournal(|j| j.transaction(|tx| {
+    let ownerPath = store.storagePath.clone();
+    let retained: Vec<Data> = journal(store)?.writeJournal(move |j| j.transaction(|tx| {
         create_sources(tx)?;
         tx.query("SELECT source FROM preference_migration_sources WHERE owner=?1 ORDER BY fingerprint",
-            vec![crate::Transaction::text(&store.storagePath)])?.into_iter()
+            vec![crate::Transaction::text(&ownerPath)])?.into_iter()
             .map(|row| Ok(serde_json::from_str(&row.valueAt(0)?.asString()?)?)).collect()
-    }))?;
+    })).await?;
     let mut sources = BTreeMap::new();
     let mut history = Vec::new();
-    let mut staged = entries.clone();
-    for entry in &mut staged {
+    for entry in entries {
         if entry.identityAlias().is_some() {
             continue;
         }
@@ -204,6 +205,5 @@ pub(crate) fn migrate_entries(
         history.push(converted.clone());
         *entry = PreferencesSyncedEntry::fromTransaction(converted, store.encryption.is_some())?;
     }
-    *entries = staged;
     Ok(())
 }

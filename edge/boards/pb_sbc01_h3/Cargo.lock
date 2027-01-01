@@ -3510,6 +3510,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sync_wrapper",
  "tungstenite",
  "uuid",
  "zbus",
@@ -3628,6 +3629,7 @@ version = "0.1.0"
 dependencies = [
  "fs2",
  "operit-host-contract",
+ "operit-host-native-scheduler",
  "rusqlite",
  "uuid",
  "windows-sys 0.59.0",
@@ -3642,6 +3644,7 @@ dependencies = [
  "operit-host-api",
  "operit-host-native-scheduler",
  "portable-pty",
+ "tokio",
  "uuid",
 ]
 
@@ -4040,7 +4043,7 @@ dependencies = [
 
 [[package]]
 name = "operit-runtime"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.6"
 dependencies = [
  "aes 0.8.4",
  "arc-swap",
